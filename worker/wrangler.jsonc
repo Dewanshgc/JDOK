@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "jdok-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": true,
+  "vars": {
+    "ALLOWED_ORIGINS": "https://jdok-007-1354-143-0007.web.app, http://localhost:5173",
+    "DRIVE_FOLDER_ID": "1ZmNePJeD3zzmj818c1ZDOUbne4BKJgJj",
+    "FIREBASE_API_KEY": "AIzaSyA5JRiUtuZt-ugdtvOzBkDeN6gH7gRz1uY",
+    "FIREBASE_PROJECT_ID": "jdok-007-1354-143-0007"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

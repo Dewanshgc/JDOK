@@ -1,0 +1,139 @@
+# JDOK
+
+JDOK is a chat-only web app/PWA built with React, TypeScript, Vite, Firebase, and a Cloudflare Worker. Firebase Spark provides account auth, chat data, and static hosting. The Worker securely connects chat members to one central Google Drive account for shared file storage.
+
+## What this version does and does not do
+
+- Email/password accounts, one-to-one and group chats, text messages, and private attachments.
+- JPEG, PNG, WebP, GIF, MP4, WebM, PDF, TXT, DOCX, and XLSX uploads up to 20 MB per file.
+- The Worker checks Firebase sign-in and chat membership before it uses the central Drive account. Drive credentials are never sent to the browser and Drive files are not made public.
+- **This release is not end-to-end encrypted (E2EE).** Firebase/Drive encryption at rest does not mean only chat participants can read message contents. Use test data until a maintained E2EE design is implemented and independently reviewed.
+- Audio/video calls are not implemented. They need WebRTC signaling and, for dependable calls across networks, a TURN relay.
+- Shared files consume the central owner’s Google Drive quota, which is also shared with that Google account’s Gmail and Photos storage. Monitor quota and keep backups.
+
+## Why the backend is Cloudflare, not Firebase Functions
+
+The app is configured for **Firebase Spark**. Firebase’s current pricing table marks Cloud Functions as unavailable on Spark, so the file API and secure chat-creation endpoint run on a Cloudflare Worker instead. Firebase still provides Authentication, Firestore, and Hosting. Cloudflare’s published Workers Free limits currently include 100,000 requests/day and a 100 MB incoming request limit; JDOK limits each file to 20 MB. Limits and pricing can change, so check the provider pages before launch:
+
+- [Firebase pricing plans](https://firebase.google.com/pricing)
+- [Cloudflare Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
+- [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+
+The Worker uses a Google Cloud service account to access Firestore through its REST API, and a separate OAuth client authorized as the central Drive owner to write Drive files. Keep both credentials in Cloudflare secrets. Firebase Spark remains the Firebase plan; do not deploy Cloud Functions or enable Blaze just for JDOK.
+
+## Stack
+
+- **Frontend/PWA:** React, TypeScript, Vite.
+- **Accounts and live chat data:** Firebase Authentication and Cloud Firestore.
+- **Static hosting:** Firebase Hosting.
+- **Private API and central Drive access:** Cloudflare Worker, Google Identity Toolkit, Firestore REST API, and Google Drive API.
+
+## Set up Firebase Spark
+
+1. Create a Firebase project and Web App. Keep the project on **Spark**.
+2. In Firebase Console, enable **Authentication → Email/Password** and create a **Cloud Firestore** database.
+3. Add your local and deployed web domains to **Authentication → Settings → Authorized domains**.
+4. Copy `.env.example` to `.env.local`, then fill in the Web App values from Firebase Project settings. Set `VITE_API_BASE_URL` to your Worker URL after deploying the Worker.
+5. Copy `.firebaserc.example` to `.firebaserc` and replace the example project ID.
+6. Deploy the Firestore rules and indexes with the Firebase CLI (commands below).
+
+Firebase Spark includes no-cost quotas for Auth and Firestore, subject to current product limits. JDOK does not use Firebase Storage. See the Firebase pricing page for the current quotas.
+
+## Set up the Cloudflare Worker
+
+1. Create a free Cloudflare account and install Wrangler:
+
+   ```sh
+   cd worker
+   npm ci
+   npx wrangler login
+   ```
+
+2. Copy `worker/.dev.vars.example` to `worker/.dev.vars` for local use. Fill the Firebase project ID/API key, central Drive folder ID, and allowed website origins. Never commit `.dev.vars`.
+3. Create a Google Cloud service account in the Firebase project and grant it the minimum Firestore access required (the Firestore/Datastore user role). Create a key for local and Cloudflare Worker use. Keep the JSON key private.
+4. Enable the Google Drive API. Create a server-side OAuth client and authorize the central Drive owner with the Drive scope needed to write to the existing folder (typically `https://www.googleapis.com/auth/drive`). This is a sensitive/restricted scope; check Google's verification and security-assessment requirements before public release. Create a private Drive folder and record its folder ID.
+5. Deploy the Worker once, then add its runtime configuration and credentials using Wrangler. Commands prompt for values; use the local one-line JSON service-account key for `FIREBASE_SERVICE_ACCOUNT_JSON`:
+
+   ```sh
+   npx wrangler deploy
+   npx wrangler secret put FIREBASE_PROJECT_ID
+   npx wrangler secret put FIREBASE_API_KEY
+   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+   npx wrangler secret put DRIVE_FOLDER_ID
+   npx wrangler secret put DRIVE_OAUTH_CLIENT_ID
+   npx wrangler secret put DRIVE_OAUTH_CLIENT_SECRET
+   npx wrangler secret put DRIVE_OAUTH_REFRESH_TOKEN
+   npx wrangler secret put ALLOWED_ORIGINS
+   ```
+
+   For `ALLOWED_ORIGINS`, enter comma-separated browser origins such as `https://YOUR_PROJECT_ID.web.app`. The Worker is not ready to serve requests until these variables/secrets are configured. Never paste the service-account JSON, OAuth client secret, or refresh token into chat, GitHub, or tracked files.
+
+6. Copy the resulting Worker URL (for example `https://jdok-api.YOUR_SUBDOMAIN.workers.dev`) into `VITE_API_BASE_URL` in `.env.local`.
+
+The Worker verifies Firebase ID tokens through Google's Identity Toolkit API, checks chat membership in Firestore, and stores private Drive file metadata in Firestore. Restrict the service account to this project and keep its key only in Cloudflare secrets/local ignored files.
+
+## Run locally
+
+Install the frontend dependencies from the repository root and start Vite:
+
+```sh
+npm ci
+npm run dev
+```
+
+In another terminal, run the Worker locally:
+
+```sh
+cd worker
+npm ci
+npx wrangler dev
+```
+
+Set `VITE_API_BASE_URL=http://127.0.0.1:8787` in the root `.env.local`; set the Worker values in `worker/.dev.vars`. For Worker API integration tests, use a dedicated Firebase test project so its real ID tokens can be verified by the Worker. Firebase Auth Emulator tokens are not accepted by the production Identity Toolkit verification endpoint. Do not use a production Drive folder when testing uploads.
+
+On Windows PowerShell, use `npm.cmd`/`npx.cmd` if your execution policy blocks the `.ps1` shims.
+
+## Deploy Firebase Hosting and the Worker
+
+Install Firebase CLI and authenticate locally:
+
+```sh
+npm install --global firebase-tools
+firebase login
+```
+
+Deploy Firestore rules/indexes and the static PWA while staying on Spark:
+
+```sh
+firebase deploy --only hosting,firestore:rules,firestore:indexes
+```
+
+Deploy the Worker from its folder:
+
+```sh
+cd worker
+npx wrangler deploy
+```
+
+### GitHub Actions
+
+- **CI:** `.github/workflows/ci.yml` checks the frontend and Worker builds on pushes and pull requests.
+- **Deploy:** `.github/workflows/deploy.yml` runs only on manual dispatch. Set GitHub repository **variables** for `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, and `VITE_API_BASE_URL`. Set **secrets** for `FIREBASE_SERVICE_ACCOUNT` (deploys Hosting/rules only), `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`. Configure Worker runtime secrets in Cloudflare; the workflow never transfers them.
+
+The Firebase production dependency audit is clean and the Worker dependency audit is clean. The full frontend audit still reports four moderate findings in the `vite-plugin-pwa`/Workbox build-time dependency chain; npm's suggested plugin downgrade is incompatible with this Vite 8 setup, so recheck for an upstream fix before public release.
+
+## Firestore layout and access
+
+- `users/{uid}`: account display name and email.
+- `chats/{chatId}`: title, member UIDs, and recent-message preview.
+- `chats/{chatId}/messages/{messageId}`: text or attachment message metadata.
+- `chats/{chatId}/files/{fileId}`: private Drive file reference and metadata.
+
+Firestore rules allow chat reads/writes only to members. Chat creation and file metadata writes are performed by the Worker using its server credential; the Worker independently checks the Firebase user and chat membership before each operation.
+
+## Before inviting real users
+
+1. Choose and implement a maintained E2EE protocol/library, then test device/key lifecycle, backup/recovery, and encrypted attachment handling. Do not implement custom cryptography.
+2. Add email verification, abuse controls, registration policy, rate limiting/App Check, account recovery, observability, backups, privacy/retention policies, and a tested incident response.
+3. Set per-user and total storage limits; the current per-file limit is not a storage quota or abuse-prevention system.
+4. Review Firebase, Cloudflare, Google Drive API, OAuth, and legal requirements for your intended audience and region.

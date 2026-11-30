@@ -1,0 +1,77 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(chatId) {
+      return signedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == userId
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 100
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt']);
+      allow delete: if false;
+    }
+
+    match /chats/{chatId} {
+      allow get, list: if signedIn() && request.auth.uid in resource.data.memberUids;
+      allow create, delete: if false;
+      allow update: if isMember(chatId)
+        && request.resource.data.memberUids == resource.data.memberUids
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.lastMessagePreview is string
+        && request.resource.data.lastMessagePreview.size() <= 120
+        && request.resource.data.lastMessageAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['lastMessagePreview', 'lastMessageAt', 'updatedAt']);
+
+      match /messages/{messageId} {
+        allow read: if isMember(chatId);
+        allow create: if isMember(chatId)
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() <= 100
+          && request.resource.data.type in ['text', 'file']
+          && request.resource.data.createdAt == request.time
+          && (
+            (request.resource.data.type == 'text'
+              && request.resource.data.text is string
+              && request.resource.data.text.size() > 0
+              && request.resource.data.text.size() <= 4000
+              && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'type', 'text', 'createdAt']))
+            ||
+            (request.resource.data.type == 'file'
+              && request.resource.data.fileId is string
+              && request.resource.data.fileId.size() <= 200
+              && request.resource.data.fileName is string
+              && request.resource.data.fileName.size() <= 160
+              && request.resource.data.mimeType is string
+              && request.resource.data.mimeType.size() <= 120
+              && request.resource.data.size is int
+              && request.resource.data.size > 0
+              && request.resource.data.size <= 20971520
+              && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'type', 'fileId', 'fileName', 'mimeType', 'size', 'createdAt']))
+          );
+        allow update: if false;
+        allow delete: if isMember(chatId) && resource.data.senderId == request.auth.uid;
+      }
+
+      match /files/{fileId} {
+        allow read: if isMember(chatId);
+        allow write: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,530 @@
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import {
+  ArrowUpRight,
+  CheckCheck,
+  Download,
+  FileText,
+  Image,
+  LockKeyhole,
+  LogOut,
+  MessageCircle,
+  MoreHorizontal,
+  Paperclip,
+  Plus,
+  Search,
+  Send,
+  ShieldAlert,
+  UserRound,
+  UsersRound,
+  Video,
+} from 'lucide-react'
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth'
+import {
+  doc,
+  setDoc,
+  type Timestamp,
+} from 'firebase/firestore'
+import {
+  createChat,
+  downloadFile,
+  removeFile,
+  sendFileMessage,
+  sendTextMessage,
+  subscribeToMessages,
+  subscribeToChats,
+  uploadFile,
+  type Chat,
+  type ChatFile,
+  type ChatMessage,
+} from './lib/chat'
+import { auth, isFirebaseConfigured, requireFirebase } from './lib/firebase'
+import './App.css'
+
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+const ALLOWED_FILE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'application/pdf',
+  'text/plain',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+])
+
+function initials(value: string) {
+  return value.trim().slice(0, 1).toUpperCase() || '?'
+}
+
+function formatTime(timestamp?: Timestamp) {
+  if (!timestamp) return ''
+  return timestamp.toDate().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
+}
+
+function AuthScreen() {
+  const [mode, setMode] = useState<'sign-in' | 'create'>('sign-in')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+
+    try {
+      const { auth, db } = requireFirebase()
+      if (mode === 'create') {
+        const credential = await createUserWithEmailAndPassword(auth, email.trim(), password)
+        const displayName = name.trim() || email.split('@')[0]
+        await updateProfile(credential.user, { displayName })
+        await setDoc(doc(db, 'users', credential.user.uid), {
+          uid: credential.user.uid,
+          displayName,
+          email: credential.user.email?.toLowerCase() ?? email.trim().toLowerCase(),
+          createdAt: new Date(),
+        })
+      } else {
+        await signInWithEmailAndPassword(auth, email.trim(), password)
+      }
+    } catch (submitError) {
+      setError(errorText(submitError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <section className="auth-brand-side">
+        <a className="brand auth-brand" href="/" aria-label="JDOK home">
+          <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
+          <span>jdok<span className="brand-period">.</span></span>
+        </a>
+        <div className="auth-promise">
+          <span className="welcome-eyebrow"><span /> JUST THE PEOPLE YOU WANT</span>
+          <h1>Good conversations.<br /><em>Nothing extra.</em></h1>
+          <p>A quieter place to talk, share what matters, and keep the conversation focused.</p>
+        </div>
+        <div className="auth-brand-footer"><ShieldAlert size={14} /> Private beta — don't share sensitive information yet.</div>
+      </section>
+      <section className="auth-form-side">
+        <div className="auth-card">
+          <div className="dialog-icon"><LockKeyhole size={19} /></div>
+          <span className="eyebrow">{mode === 'create' ? 'CREATE YOUR ACCOUNT' : 'WELCOME BACK'}</span>
+          <h2>{mode === 'create' ? 'Join JDOK.' : 'Pick up where<br />you left off.'}</h2>
+          <p className="dialog-description">Use your JDOK account. Google Drive is managed centrally by the app and is not connected to your personal Drive.</p>
+          {!isFirebaseConfigured && <p className="form-error">Firebase settings are missing. Copy <code>.env.example</code> to <code>.env.local</code> and fill in the Firebase web app values.</p>}
+          <form className="dialog-form" onSubmit={submit}>
+            {mode === 'create' && <label>Your name
+              <input value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we call you?" autoComplete="name" required />
+            </label>}
+            <label>Email
+              <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" type="email" autoComplete="email" required />
+            </label>
+            <label>Password
+              <input value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" type="password" autoComplete={mode === 'create' ? 'new-password' : 'current-password'} minLength={8} required />
+            </label>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button className="primary-button dialog-submit" type="submit" disabled={!isFirebaseConfigured || busy}>
+              {busy ? 'Please wait…' : mode === 'create' ? 'Create account' : 'Sign in'} <ArrowUpRight size={16} />
+            </button>
+          </form>
+          <p className="auth-switch">
+            {mode === 'create' ? 'Already have an account?' : 'New to JDOK?'}
+            <button onClick={() => { setError(''); setMode(mode === 'create' ? 'sign-in' : 'create') }}>
+              {mode === 'create' ? 'Sign in' : 'Create an account'}
+            </button>
+          </p>
+        </div>
+      </section>
+    </main>
+  )
+}
+
+function AttachmentPreview({
+  chatId,
+  message,
+  user,
+}: {
+  chatId: string
+  message: ChatMessage
+  user: User
+}) {
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    let objectUrl = ''
+    if (!message.fileId) return
+
+    downloadFile(chatId, message.fileId, user)
+      .then((blob) => {
+        if (!active) return
+        objectUrl = URL.createObjectURL(blob)
+        setUrl(objectUrl)
+      })
+      .catch((downloadError: unknown) => {
+        if (active) setError(errorText(downloadError))
+      })
+
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [chatId, message.fileId, user])
+
+  if (error) return <span className="attachment-error">{error}</span>
+  if (!url) return <span className="attachment-loading">Loading {message.fileName}…</span>
+
+  if (message.mimeType?.startsWith('image/')) {
+    return <img className="attachment-image" src={url} alt={message.fileName || 'Shared image'} />
+  }
+  if (message.mimeType?.startsWith('video/')) {
+    return <video className="attachment-video" src={url} controls preload="metadata" />
+  }
+  return null
+}
+
+function App() {
+  const [user, setUser] = useState<User | null>(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [chats, setChats] = useState<Chat[]>([])
+  const [activeChatId, setActiveChatId] = useState('')
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [search, setSearch] = useState('')
+  const [draft, setDraft] = useState('')
+  const [chatTitle, setChatTitle] = useState('')
+  const [inviteEmails, setInviteEmails] = useState('')
+  const [showNewChat, setShowNewChat] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [pageError, setPageError] = useState('')
+  const [chatError, setChatError] = useState('')
+  const [mobileChatOpen, setMobileChatOpen] = useState(false)
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!auth) {
+      setAuthLoading(false)
+      return
+    }
+    return onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser)
+      setAuthLoading(false)
+      setPageError('')
+    }, (error) => {
+      setPageError(error.message)
+      setAuthLoading(false)
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!user) {
+      setChats([])
+      setActiveChatId('')
+      return
+    }
+    return subscribeToChats(user.uid, (nextChats) => {
+      setChats(nextChats)
+      setActiveChatId((current) => current && nextChats.some((chat) => chat.id === current)
+        ? current
+        : nextChats[0]?.id ?? '')
+    }, (error) => setPageError(error.message))
+  }, [user])
+
+  useEffect(() => {
+    if (!activeChatId) {
+      setMessages([])
+      return
+    }
+    return subscribeToMessages(activeChatId, setMessages, (error) => setChatError(error.message))
+  }, [activeChatId])
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [messages.length])
+
+  const activeChat = chats.find((chat) => chat.id === activeChatId) ?? null
+  const filteredChats = chats.filter((chat) => chat.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+
+  async function logout() {
+    if (!auth) return
+    setPageError('')
+    try {
+      await signOut(auth)
+    } catch (error) {
+      setPageError(errorText(error))
+    }
+  }
+
+  async function startChat(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setChatError('')
+    if (!user) {
+      setChatError('Sign in to create a conversation.')
+      return
+    }
+    setBusy(true)
+    try {
+      const emails = inviteEmails.split(/[,\n;]/).map((value) => value.trim()).filter(Boolean)
+      const result = await createChat(chatTitle.trim(), emails, user)
+      const newChatId = result.chatId
+      setChatTitle('')
+      setInviteEmails('')
+      setShowNewChat(false)
+      setActiveChatId(newChatId)
+      setMobileChatOpen(true)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function sendMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!user || !activeChat || !draft.trim() || busy) return
+    setChatError('')
+    setBusy(true)
+    try {
+      await sendTextMessage(activeChat, user, draft.trim())
+      setDraft('')
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleFileSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || !activeChat || !user) return
+    setChatError('')
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setChatError(`Files must be 20 MB or smaller. This file is ${formatSize(file.size)}.`)
+      return
+    }
+    if (!ALLOWED_FILE_TYPES.has(file.type)) {
+      setChatError('This file type is not supported yet. Choose an image, MP4/WebM video, PDF, TXT, DOCX, or XLSX file.')
+      return
+    }
+
+    setUploading(true)
+    try {
+      const uploaded: ChatFile = await uploadFile(activeChat.id, user, file)
+      try {
+        await sendFileMessage(activeChat, user, uploaded)
+      } catch (messageError) {
+        try {
+          await removeFile(activeChat.id, uploaded.id, user)
+        } catch (cleanupError) {
+          throw new Error(`The upload completed, but its chat message failed and cleanup also failed: ${errorText(cleanupError)}`)
+        }
+        throw messageError
+      }
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  async function downloadAttachment(message: ChatMessage) {
+    if (!user || !activeChat || !message.fileId) return
+    setChatError('')
+    try {
+      const blob = await downloadFile(activeChat.id, message.fileId, user)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = message.fileName || 'jdok-file'
+      anchor.click()
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      setChatError(errorText(error))
+    }
+  }
+
+  if (!isFirebaseConfigured) {
+    return <AuthScreen />
+  }
+
+  if (authLoading) {
+    return <main className="loading-screen"><span className="brand-mark"><MessageCircle size={21} /></span><p>Opening JDOK…</p></main>
+  }
+
+  if (!user) return <AuthScreen />
+
+  return (
+    <main className="app-shell">
+      <aside className={`sidebar ${mobileChatOpen ? 'sidebar-hidden-mobile' : ''}`}>
+        <div className="sidebar-top">
+          <a className="brand" href="/" aria-label="JDOK home">
+            <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
+            <span>jdok<span className="brand-period">.</span></span>
+          </a>
+          <button className="icon-button subtle-button" aria-label="More options" title="More options"><MoreHorizontal size={20} /></button>
+        </div>
+
+        <div className="profile-card">
+          <div className="avatar avatar-profile"><UserRound size={19} /></div>
+          <div className="profile-copy">
+            <strong>{user.displayName || user.email || 'JDOK user'}</strong>
+            <span><i className="status-dot connected" />Signed in</span>
+          </div>
+          <button className="icon-button subtle-button profile-action" aria-label="Sign out" title="Sign out" onClick={logout}><LogOut size={17} /></button>
+        </div>
+
+        <div className="sidebar-heading">
+          <div><span className="eyebrow">YOUR SPACE</span><h1>Messages</h1></div>
+          <button className="new-chat-button" onClick={() => { setChatError(''); setShowNewChat(true) }} aria-label="Start a new chat" title="Start a new chat"><Plus size={19} /></button>
+        </div>
+
+        <label className="search-box">
+          <Search size={16} />
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations" />
+        </label>
+
+        <div className="conversation-list">
+          {filteredChats.length ? filteredChats.map((chat) => (
+            <button className={`conversation-item ${chat.id === activeChatId ? 'selected' : ''}`} key={chat.id} onClick={() => { setActiveChatId(chat.id); setMobileChatOpen(true); setChatError('') }}>
+              <span className="avatar avatar-room avatar-1">{initials(chat.title)}</span>
+              <span className="conversation-copy">
+                <span className="conversation-title-row"><strong>{chat.title}</strong><time>{formatTime(chat.lastMessageAt)}</time></span>
+                <span className="conversation-preview">{chat.lastMessagePreview || 'Start a conversation'}</span>
+              </span>
+            </button>
+          )) : (
+            <div className="empty-list">
+              <span className="empty-icon"><MessageCircle size={19} /></span>
+              <strong>{search ? 'No matching chats' : 'No conversations yet'}</strong>
+              <p>{search ? 'Try another search.' : 'Create a chat and invite people by their JDOK email.'}</p>
+              {!search && <button className="text-button" onClick={() => setShowNewChat(true)}>Start a chat <ArrowUpRight size={14} /></button>}
+            </div>
+          )}
+        </div>
+
+        <div className="sidebar-footer">
+          <div className="privacy-note"><ShieldAlert size={16} /><span>Private beta<br /><small>Not E2EE yet</small></span></div>
+          <button className="icon-button subtle-button" aria-label="Sign out" onClick={logout}><LogOut size={17} /></button>
+        </div>
+      </aside>
+
+      <section className={`chat-area ${mobileChatOpen ? 'chat-area-open-mobile' : ''}`}>
+        <header className="topbar">
+          <div className="breadcrumb"><span className="breadcrumb-home">JDOK</span><span className="breadcrumb-slash">/</span><span>{activeChat?.title ?? 'Your messages'}</span></div>
+          <div className="topbar-actions"><span className="secure-pill"><ShieldAlert size={13} /> Not E2EE yet</span></div>
+        </header>
+
+        {activeChat ? (
+          <div className="conversation-view">
+            <header className="chat-header">
+              <button className="icon-button back-button" onClick={() => setMobileChatOpen(false)} aria-label="Back to conversations">←</button>
+              <div className="avatar avatar-room avatar-chat">{initials(activeChat.title)}</div>
+              <div className="chat-heading"><h2>{activeChat.title}</h2><span><UsersRound size={12} /> {activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}</span></div>
+              <div className="chat-header-actions"><button className="icon-button" aria-label="Group details" title="Group details"><UsersRound size={18} /></button></div>
+            </header>
+
+            <div className="messages-scroll">
+              <div className="date-divider"><span>Messages</span></div>
+              {messages.length === 0 ? (
+                <div className="conversation-empty"><span className="empty-lock"><MessageCircle size={20} /></span><h3>Start the conversation</h3><p>Send a message to everyone in this chat.</p></div>
+              ) : messages.map((message) => {
+                const own = message.senderId === user.uid
+                return (
+                  <div className={`message-row ${own ? 'message-own' : ''}`} key={message.id}>
+                    {!own && <div className="avatar avatar-message">{initials(message.senderName || 'M')}</div>}
+                    <div className="message-content">
+                      {!own && <span className="message-author">{message.senderName || 'Member'}</span>}
+                      <div className="message-bubble">
+                        {message.type === 'text' ? <p>{message.text}</p> : (
+                          <div className="file-attachment">
+                            <span className="file-attachment-icon">{message.mimeType?.startsWith('image/') ? <Image size={18} /> : message.mimeType?.startsWith('video/') ? <Video size={18} /> : <FileText size={18} />}</span>
+                            <span className="file-attachment-copy"><strong>{message.fileName || 'Shared file'}</strong><small>{message.size ? formatSize(message.size) : 'File'}</small></span>
+                            <button className="icon-button" aria-label={`Download ${message.fileName || 'file'}`} title="Download" onClick={() => downloadAttachment(message)}><Download size={17} /></button>
+                            {message.mimeType?.startsWith('image/') || message.mimeType?.startsWith('video/') ? <AttachmentPreview chatId={activeChat.id} message={message} user={user} /> : null}
+                          </div>
+                        )}
+                        <span className="message-time">{formatTime(message.createdAt)}{own && <CheckCheck size={13} />}</span>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {(chatError || pageError) && <p className="inline-error" role="alert">{chatError || pageError}</p>}
+            <form className="composer" onSubmit={sendMessage}>
+              <input ref={fileInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,application/pdf,text/plain,.docx,.xlsx" onChange={handleFileSelected} />
+              <button className="composer-tool" type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading} aria-label="Attach a file" title="Attach a file"><Paperclip size={18} /></button>
+              <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={uploading ? 'Uploading file…' : 'Write a message…'} aria-label="Write a message" disabled={uploading} />
+              <button className="send-button" type="submit" disabled={!draft.trim() || busy || uploading} aria-label="Send message"><Send size={17} /></button>
+            </form>
+            <div className="composer-note">Messages and files are not end-to-end encrypted yet. Use test data only.</div>
+          </div>
+        ) : (
+          <div className="welcome-view">
+            <div className="welcome-art">
+              <div className="orbit orbit-one" /><div className="orbit orbit-two" />
+              <div className="welcome-chat-card card-back"><span className="mini-avatar mini-purple">J</span><span className="skeleton-line line-long" /><span className="skeleton-line line-short" /></div>
+              <div className="welcome-chat-card card-front"><div className="mini-card-top"><span className="mini-avatar mini-lime">M</span><span className="skeleton-line line-name" /><span className="mini-dot" /></div><div className="mock-bubble mock-left" /><div className="mock-bubble mock-right" /><div className="mock-bubble mock-left mock-small" /></div>
+              <span className="float-lock"><LockKeyhole size={18} /></span>
+            </div>
+            <span className="welcome-eyebrow"><span /> JUST FOR CONVERSATION</span>
+            <h2>Good conversations.<br /><em>Nothing extra.</em></h2>
+            <p className="welcome-copy">A quieter place to talk, share what matters, and keep the conversation focused.</p>
+            <button className="primary-button" onClick={() => setShowNewChat(true)}>Start a conversation <Plus size={17} /></button>
+            <div className="welcome-trust"><span><UsersRound size={15} /> Firebase-powered chats</span><span className="trust-divider" /><span>Private beta</span></div>
+          </div>
+        )}
+      </section>
+
+      {showNewChat && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="dialog-card room-dialog" role="dialog" aria-modal="true" aria-labelledby="room-title">
+            <button className="dialog-close icon-button" onClick={() => setShowNewChat(false)} aria-label="Close">×</button>
+            <div className="dialog-icon"><UsersRound size={19} /></div>
+            <span className="eyebrow">NEW CONVERSATION</span>
+            <h2 id="room-title">Make a little<br />space to talk.</h2>
+            <p className="dialog-description">Invite existing JDOK accounts by email. Separate multiple emails with commas.</p>
+            <form className="dialog-form" onSubmit={startChat}>
+              <label>Conversation name<input value={chatTitle} onChange={(event) => setChatTitle(event.target.value)} placeholder="Weekend plans" required maxLength={70} /></label>
+              <label>Invite members<input value={inviteEmails} onChange={(event) => setInviteEmails(event.target.value)} placeholder="friend@example.com, ..." /></label>
+              {chatError && <p className="form-error" role="alert">{chatError}</p>}
+              <button className="primary-button dialog-submit" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create conversation'} <ArrowUpRight size={16} /></button>
+            </form>
+            <p className="dialog-footnote"><ShieldAlert size={14} /> This beta does not provide end-to-end encryption.</p>
+          </section>
+        </div>
+      )}
+    </main>
+  )
+}
+
+export default App
