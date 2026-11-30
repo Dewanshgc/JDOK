@@ -346,12 +346,33 @@ async function createChat(request: Request, env: Env, uid: string) {
     },
   )
   await firestoreJson<FirestoreDocument>(response, 'Chat creation')
-  return jsonResponse({ chatId }, 201, getCorsHeaders(request, env))
+  return jsonResponse({ chatId, memberUids: [uid, ...invitedUids] }, 201, getCorsHeaders(request, env))
 }
 
 function cleanFilename(rawName: string) {
   const normalized = rawName.normalize('NFKC').replace(/[\\/]/g, '_').trim()
   return (normalized || 'upload').slice(0, 160)
+}
+
+function uploadMimeType(contentType: string | null, filename: string) {
+  const declaredType = contentType?.split(';')[0].trim().toLowerCase() ?? ''
+  if (declaredType && declaredType !== 'application/octet-stream') return declaredType
+
+  const extension = filename.split('.').pop()?.toLowerCase()
+  const mimeTypes: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    pdf: 'application/pdf',
+    txt: 'text/plain',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  }
+  return (extension && mimeTypes[extension]) || declaredType || 'application/octet-stream'
 }
 
 function makeMultipartBody(
@@ -456,7 +477,7 @@ async function uploadFile(request: Request, env: Env, uid: string, corsHeaders: 
     throw new ApiError(400, 'File name is invalid.')
   }
   const name = cleanFilename(originalName)
-  const mimeType = request.headers.get('Content-Type')?.split(';')[0].trim() || 'application/octet-stream'
+  const mimeType = uploadMimeType(request.headers.get('Content-Type'), name)
   if (!ALLOWED_MIME_TYPES.has(mimeType)) throw new ApiError(400, 'This file type is not supported.')
   const declaredLength = Number(request.headers.get('Content-Length') ?? 0)
   if (declaredLength > MAX_UPLOAD_BYTES) throw new ApiError(413, 'Files must be 20 MB or smaller.')

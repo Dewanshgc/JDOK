@@ -103,11 +103,11 @@ export async function createChat(title: string, memberEmails: string[], user: Us
     },
     body: JSON.stringify({ title, memberEmails }),
   })
-  const result = await response.json() as { chatId?: string; error?: string }
+  const result = await response.json() as { chatId?: string; memberUids?: string[]; error?: string }
   if (!response.ok || !result.chatId) {
     throw new Error(result.error || `Chat creation failed (${response.status}).`)
   }
-  return { chatId: result.chatId }
+  return { chatId: result.chatId, memberUids: result.memberUids ?? [user.uid] }
 }
 
 export async function sendTextMessage(chat: Chat, user: User, text: string) {
@@ -167,7 +167,7 @@ export async function uploadFile(chatId: string, user: User, file: File): Promis
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
-      'Content-Type': file.type || 'application/octet-stream',
+      'Content-Type': mimeTypeForUpload(file) || 'application/octet-stream',
       'X-File-Name': encodeURIComponent(file.name),
     },
     body: file,
@@ -175,6 +175,30 @@ export async function uploadFile(chatId: string, user: User, file: File): Promis
   const result = await response.json() as ChatFile & { error?: string }
   if (!response.ok) throw new Error(result.error || `Upload failed (${response.status}).`)
   return result
+}
+
+export function mimeTypeFromFilename(filename: string) {
+  const extension = filename.split('.').pop()?.toLowerCase()
+  const mimeTypes: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    pdf: 'application/pdf',
+    txt: 'text/plain',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  }
+  return extension ? mimeTypes[extension] : undefined
+}
+
+export function mimeTypeForUpload(file: Pick<File, 'type' | 'name'>) {
+  const declaredType = file.type.trim().toLowerCase()
+  if (declaredType && declaredType !== 'application/octet-stream') return declaredType
+  return mimeTypeFromFilename(file.name) || declaredType
 }
 
 export async function downloadFile(chatId: string, fileId: string, user: User): Promise<Blob> {

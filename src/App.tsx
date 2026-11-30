@@ -9,7 +9,7 @@ import {
   LogOut,
   MessageCircle,
   MoreHorizontal,
-  Paperclip,
+  Phone,
   Plus,
   Search,
   Send,
@@ -43,6 +43,7 @@ import {
   type Chat,
   type ChatFile,
   type ChatMessage,
+  mimeTypeForUpload,
 } from './lib/chat'
 import { auth, isFirebaseConfigured, requireFirebase } from './lib/firebase'
 import './App.css'
@@ -218,13 +219,21 @@ function App() {
   const [chatTitle, setChatTitle] = useState('')
   const [inviteEmails, setInviteEmails] = useState('')
   const [showNewChat, setShowNewChat] = useState(false)
+  const [showAbout, setShowAbout] = useState(false)
+  const [showChatDetails, setShowChatDetails] = useState(false)
+  const [featureNotice, setFeatureNotice] = useState('')
+  const [pendingChat, setPendingChat] = useState<Chat | null>(null)
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [pageError, setPageError] = useState('')
   const [chatError, setChatError] = useState('')
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
+  const hasAutoOpenedChatRef = useRef(false)
+  const pendingChatIdRef = useRef('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const videoInputRef = useRef<HTMLInputElement>(null)
+  const documentInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!auth) {
@@ -245,10 +254,28 @@ function App() {
     if (!user) {
       setChats([])
       setActiveChatId('')
+      setMobileChatOpen(false)
+      hasAutoOpenedChatRef.current = false
+      pendingChatIdRef.current = ''
+      setPendingChat(null)
       return
     }
     return subscribeToChats(user.uid, (nextChats) => {
       setChats(nextChats)
+      setPageError('')
+      if (nextChats.length > 0 && !hasAutoOpenedChatRef.current) {
+        hasAutoOpenedChatRef.current = true
+        setMobileChatOpen(true)
+      }
+      const pendingChatId = pendingChatIdRef.current
+      if (pendingChatId) {
+        if (nextChats.some((chat) => chat.id === pendingChatId)) {
+          pendingChatIdRef.current = ''
+          setPendingChat(null)
+        }
+        setActiveChatId(pendingChatId)
+        return
+      }
       setActiveChatId((current) => current && nextChats.some((chat) => chat.id === current)
         ? current
         : nextChats[0]?.id ?? '')
@@ -267,7 +294,8 @@ function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages.length])
 
-  const activeChat = chats.find((chat) => chat.id === activeChatId) ?? null
+  const activeChat = chats.find((chat) => chat.id === activeChatId)
+    ?? (pendingChat?.id === activeChatId ? pendingChat : null)
   const filteredChats = chats.filter((chat) => chat.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
 
   async function logout() {
@@ -292,6 +320,14 @@ function App() {
       const emails = inviteEmails.split(/[,\n;]/).map((value) => value.trim()).filter(Boolean)
       const result = await createChat(chatTitle.trim(), emails, user)
       const newChatId = result.chatId
+      const nextChat: Chat = {
+        id: newChatId,
+        title: chatTitle.trim(),
+        createdBy: user.uid,
+        memberUids: result.memberUids,
+      }
+      pendingChatIdRef.current = newChatId
+      setPendingChat(nextChat)
       setChatTitle('')
       setInviteEmails('')
       setShowNewChat(false)
@@ -329,7 +365,8 @@ function App() {
       setChatError(`Files must be 20 MB or smaller. This file is ${formatSize(file.size)}.`)
       return
     }
-    if (!ALLOWED_FILE_TYPES.has(file.type)) {
+    const mimeType = mimeTypeForUpload(file)
+    if (!ALLOWED_FILE_TYPES.has(mimeType)) {
       setChatError('This file type is not supported yet. Choose an image, MP4/WebM video, PDF, TXT, DOCX, or XLSX file.')
       return
     }
@@ -388,7 +425,7 @@ function App() {
             <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
             <span>jdok<span className="brand-period">.</span></span>
           </a>
-          <button className="icon-button subtle-button" aria-label="More options" title="More options"><MoreHorizontal size={20} /></button>
+          <button className="icon-button subtle-button" type="button" aria-label="About JDOK" title="About JDOK" onClick={() => setShowAbout(true)}><MoreHorizontal size={20} /></button>
         </div>
 
         <div className="profile-card">
@@ -412,7 +449,7 @@ function App() {
 
         <div className="conversation-list">
           {filteredChats.length ? filteredChats.map((chat) => (
-            <button className={`conversation-item ${chat.id === activeChatId ? 'selected' : ''}`} key={chat.id} onClick={() => { setActiveChatId(chat.id); setMobileChatOpen(true); setChatError('') }}>
+            <button className={`conversation-item ${chat.id === activeChatId ? 'selected' : ''}`} key={chat.id} onClick={() => { pendingChatIdRef.current = ''; setActiveChatId(chat.id); setMobileChatOpen(true); setChatError('') }}>
               <span className="avatar avatar-room avatar-1">{initials(chat.title)}</span>
               <span className="conversation-copy">
                 <span className="conversation-title-row"><strong>{chat.title}</strong><time>{formatTime(chat.lastMessageAt)}</time></span>
@@ -440,14 +477,19 @@ function App() {
           <div className="breadcrumb"><span className="breadcrumb-home">JDOK</span><span className="breadcrumb-slash">/</span><span>{activeChat?.title ?? 'Your messages'}</span></div>
           <div className="topbar-actions"><span className="secure-pill"><ShieldAlert size={13} /> Not E2EE yet</span></div>
         </header>
+        {(chatError || pageError) && <p className="inline-error" role="alert">{chatError || pageError}</p>}
 
         {activeChat ? (
           <div className="conversation-view">
             <header className="chat-header">
-              <button className="icon-button back-button" onClick={() => setMobileChatOpen(false)} aria-label="Back to conversations">←</button>
+              <button className="icon-button back-button" type="button" onClick={() => setMobileChatOpen(false)} aria-label="Back to conversations">←</button>
               <div className="avatar avatar-room avatar-chat">{initials(activeChat.title)}</div>
               <div className="chat-heading"><h2>{activeChat.title}</h2><span><UsersRound size={12} /> {activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}</span></div>
-              <div className="chat-header-actions"><button className="icon-button" aria-label="Group details" title="Group details"><UsersRound size={18} /></button></div>
+              <div className="chat-header-actions">
+                <button className="icon-button call-action" type="button" aria-label="Voice call, coming soon" title="Voice calls are not available yet" onClick={() => setFeatureNotice('Voice calling is not available yet. JDOK needs a calling service before this can connect a call.')}><Phone size={18} /></button>
+                <button className="icon-button call-action" type="button" aria-label="Video call, coming soon" title="Video calls are not available yet" onClick={() => setFeatureNotice('Video calling is not available yet. JDOK needs WebRTC signaling and a relay service before this can connect a call.')}><Video size={18} /></button>
+                <button className="icon-button" type="button" aria-label="Conversation details" title="Conversation details" onClick={() => setShowChatDetails(true)}><UsersRound size={18} /></button>
+              </div>
             </header>
 
             <div className="messages-scroll">
@@ -479,28 +521,47 @@ function App() {
               <div ref={messagesEndRef} />
             </div>
 
-            {(chatError || pageError) && <p className="inline-error" role="alert">{chatError || pageError}</p>}
             <form className="composer" onSubmit={sendMessage}>
-              <input ref={fileInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,application/pdf,text/plain,.docx,.xlsx" onChange={handleFileSelected} />
-              <button className="composer-tool" type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading} aria-label="Attach a file" title="Attach a file"><Paperclip size={18} /></button>
-              <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={uploading ? 'Uploading file…' : 'Write a message…'} aria-label="Write a message" disabled={uploading} />
-              <button className="send-button" type="submit" disabled={!draft.trim() || busy || uploading} aria-label="Send message"><Send size={17} /></button>
+              <input ref={imageInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleFileSelected} />
+              <input ref={videoInputRef} className="visually-hidden" type="file" accept="video/mp4,video/webm" onChange={handleFileSelected} />
+              <input ref={documentInputRef} className="visually-hidden" type="file" accept="application/pdf,text/plain,.docx,.xlsx" onChange={handleFileSelected} />
+              <div className="composer-actions" aria-label="Share a file">
+                <button className="composer-tool" type="button" onClick={() => imageInputRef.current?.click()} disabled={busy || uploading} aria-label="Choose an image" title="Choose an image"><Image size={17} /><span>Photo</span></button>
+                <button className="composer-tool" type="button" onClick={() => videoInputRef.current?.click()} disabled={busy || uploading} aria-label="Choose a video" title="Choose a video"><Video size={17} /><span>Video</span></button>
+                <button className="composer-tool" type="button" onClick={() => documentInputRef.current?.click()} disabled={busy || uploading} aria-label="Choose a document" title="Choose a document"><FileText size={17} /><span>Document</span></button>
+                {uploading && <span className="upload-status" role="status">Uploading…</span>}
+              </div>
+              <div className="message-entry">
+                <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={uploading ? 'Uploading file…' : 'Write a message…'} aria-label="Write a message" maxLength={4000} disabled={uploading} />
+                <button className="send-button" type="submit" disabled={!draft.trim() || busy || uploading} aria-label="Send message" title="Send message"><Send size={17} /></button>
+              </div>
             </form>
             <div className="composer-note">Messages and files are not end-to-end encrypted yet. Use test data only.</div>
           </div>
         ) : (
           <div className="welcome-view">
-            <div className="welcome-art">
-              <div className="orbit orbit-one" /><div className="orbit orbit-two" />
-              <div className="welcome-chat-card card-back"><span className="mini-avatar mini-purple">J</span><span className="skeleton-line line-long" /><span className="skeleton-line line-short" /></div>
-              <div className="welcome-chat-card card-front"><div className="mini-card-top"><span className="mini-avatar mini-lime">M</span><span className="skeleton-line line-name" /><span className="mini-dot" /></div><div className="mock-bubble mock-left" /><div className="mock-bubble mock-right" /><div className="mock-bubble mock-left mock-small" /></div>
-              <span className="float-lock"><LockKeyhole size={18} /></span>
-            </div>
-            <span className="welcome-eyebrow"><span /> JUST FOR CONVERSATION</span>
-            <h2>Good conversations.<br /><em>Nothing extra.</em></h2>
-            <p className="welcome-copy">A quieter place to talk, share what matters, and keep the conversation focused.</p>
-            <button className="primary-button" onClick={() => setShowNewChat(true)}>Start a conversation <Plus size={17} /></button>
-            <div className="welcome-trust"><span><UsersRound size={15} /> Firebase-powered chats</span><span className="trust-divider" /><span>Private beta</span></div>
+            {chats.length > 0 ? (
+              <>
+                <span className="welcome-eyebrow"><span /> YOUR CONVERSATIONS</span>
+                <h2>Select a chat.</h2>
+                <p className="welcome-copy">Open a conversation from the list to see messages and use the text and file-sharing controls.</p>
+                {mobileChatOpen && <button className="text-button" onClick={() => setMobileChatOpen(false)}>Back to conversations</button>}
+              </>
+            ) : (
+              <>
+                <div className="welcome-art">
+                  <div className="orbit orbit-one" /><div className="orbit orbit-two" />
+                  <div className="welcome-chat-card card-back"><span className="mini-avatar mini-purple">J</span><span className="skeleton-line line-long" /><span className="skeleton-line line-short" /></div>
+                  <div className="welcome-chat-card card-front"><div className="mini-card-top"><span className="mini-avatar mini-lime">M</span><span className="skeleton-line line-name" /><span className="mini-dot" /></div><div className="mock-bubble mock-left" /><div className="mock-bubble mock-right" /><div className="mock-bubble mock-left mock-small" /></div>
+                  <span className="float-lock"><LockKeyhole size={18} /></span>
+                </div>
+                <span className="welcome-eyebrow"><span /> JUST FOR CONVERSATION</span>
+                <h2>Good conversations.<br /><em>Nothing extra.</em></h2>
+                <p className="welcome-copy">A quieter place to talk, share what matters, and keep the conversation focused.</p>
+                <button className="primary-button" onClick={() => setShowNewChat(true)}>Start a conversation <Plus size={17} /></button>
+                <div className="welcome-trust"><span><UsersRound size={15} /> Firebase-powered chats</span><span className="trust-divider" /><span>Private beta</span></div>
+              </>
+            )}
           </div>
         )}
       </section>
@@ -520,6 +581,52 @@ function App() {
               <button className="primary-button dialog-submit" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create conversation'} <ArrowUpRight size={16} /></button>
             </form>
             <p className="dialog-footnote"><ShieldAlert size={14} /> This beta does not provide end-to-end encryption.</p>
+          </section>
+        </div>
+      )}
+
+      {showAbout && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setShowAbout(false)
+        }}>
+          <section className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="about-title">
+            <button className="dialog-close icon-button" type="button" onClick={() => setShowAbout(false)} aria-label="Close">×</button>
+            <div className="dialog-icon"><MessageCircle size={19} /></div>
+            <span className="eyebrow">ACCOUNT & PRIVACY</span>
+            <h2 id="about-title">About JDOK.</h2>
+            <p className="dialog-description">Signed in as {user.displayName || user.email || 'JDOK user'}{user.email && user.displayName ? ` (${user.email})` : ''}.</p>
+            <p className="dialog-footnote"><ShieldAlert size={14} /> JDOK is a private beta. Messages and files are not end-to-end encrypted. Audio and video calls are not available.</p>
+            <button className="primary-button dialog-submit" type="button" onClick={logout}>Sign out <LogOut size={16} /></button>
+          </section>
+        </div>
+      )}
+
+      {showChatDetails && activeChat && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setShowChatDetails(false)
+        }}>
+          <section className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="chat-details-title">
+            <button className="dialog-close icon-button" type="button" onClick={() => setShowChatDetails(false)} aria-label="Close">×</button>
+            <div className="dialog-icon"><UsersRound size={19} /></div>
+            <span className="eyebrow">CONVERSATION DETAILS</span>
+            <h2 id="chat-details-title">{activeChat.title}</h2>
+            <p className="dialog-description">{activeChat.memberUids.length} participant{activeChat.memberUids.length === 1 ? '' : 's'} in this conversation.</p>
+            <p className="dialog-footnote">{activeChat.createdBy === user.uid ? 'You created this conversation.' : 'This conversation was created by another member.'} Participant profiles are not shown in this beta.</p>
+          </section>
+        </div>
+      )}
+
+      {featureNotice && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setFeatureNotice('')
+        }}>
+          <section className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="feature-notice-title">
+            <button className="dialog-close icon-button" type="button" onClick={() => setFeatureNotice('')} aria-label="Close">×</button>
+            <div className="dialog-icon"><Phone size={19} /></div>
+            <span className="eyebrow">COMING LATER</span>
+            <h2 id="feature-notice-title">Calling is not ready.</h2>
+            <p className="dialog-description">{featureNotice}</p>
+            <p className="dialog-footnote"><ShieldAlert size={14} /> This button does not start or record a call.</p>
           </section>
         </div>
       )}
