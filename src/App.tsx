@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import {
   ArrowUpRight,
   CheckCheck,
+  Check,
   Download,
   FileText,
   Image,
@@ -34,6 +35,7 @@ import {
 import {
   createChat,
   downloadFile,
+  listAvailableUsers,
   removeFile,
   sendFileMessage,
   sendTextMessage,
@@ -43,6 +45,7 @@ import {
   type Chat,
   type ChatFile,
   type ChatMessage,
+  type ChatDirectoryUser,
   mimeTypeForUpload,
 } from './lib/chat'
 import { auth, isFirebaseConfigured, requireFirebase } from './lib/firebase'
@@ -217,7 +220,11 @@ function App() {
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState('')
   const [chatTitle, setChatTitle] = useState('')
-  const [inviteEmails, setInviteEmails] = useState('')
+  const [availableUsers, setAvailableUsers] = useState<ChatDirectoryUser[]>([])
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
+  const [userSearch, setUserSearch] = useState('')
+  const [loadingUsers, setLoadingUsers] = useState(false)
+  const [directoryError, setDirectoryError] = useState('')
   const [showNewChat, setShowNewChat] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [showChatDetails, setShowChatDetails] = useState(false)
@@ -297,6 +304,43 @@ function App() {
   const activeChat = chats.find((chat) => chat.id === activeChatId)
     ?? (pendingChat?.id === activeChatId ? pendingChat : null)
   const filteredChats = chats.filter((chat) => chat.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+  const filteredUsers = availableUsers.filter((directoryUser) => {
+    const searchTerm = userSearch.trim().toLocaleLowerCase()
+    return !searchTerm
+      || directoryUser.displayName.toLocaleLowerCase().includes(searchTerm)
+      || directoryUser.email.toLocaleLowerCase().includes(searchTerm)
+  })
+
+  async function openNewChat() {
+    if (!user) return
+    setChatError('')
+    setDirectoryError('')
+    setSelectedUserIds([])
+    setUserSearch('')
+    setAvailableUsers([])
+    setShowNewChat(true)
+    setLoadingUsers(true)
+    try {
+      setAvailableUsers(await listAvailableUsers(user.uid))
+    } catch (error) {
+      setDirectoryError(errorText(error))
+    } finally {
+      setLoadingUsers(false)
+    }
+  }
+
+  function toggleSelectedUser(uid: string) {
+    if (selectedUserIds.includes(uid)) {
+      setSelectedUserIds((current) => current.filter((selectedUid) => selectedUid !== uid))
+      return
+    }
+    if (selectedUserIds.length >= 29) {
+      setDirectoryError('A conversation can include up to 29 invited people.')
+      return
+    }
+    setDirectoryError('')
+    setSelectedUserIds((current) => [...current, uid])
+  }
 
   async function logout() {
     if (!auth) return
@@ -315,9 +359,15 @@ function App() {
       setChatError('Sign in to create a conversation.')
       return
     }
+    const emails = availableUsers
+      .filter((directoryUser) => selectedUserIds.includes(directoryUser.uid))
+      .map((directoryUser) => directoryUser.email)
+    if (!emails.length) {
+      setChatError('Select at least one person to invite.')
+      return
+    }
     setBusy(true)
     try {
-      const emails = inviteEmails.split(/[,\n;]/).map((value) => value.trim()).filter(Boolean)
       const result = await createChat(chatTitle.trim(), emails, user)
       const newChatId = result.chatId
       const nextChat: Chat = {
@@ -329,7 +379,6 @@ function App() {
       pendingChatIdRef.current = newChatId
       setPendingChat(nextChat)
       setChatTitle('')
-      setInviteEmails('')
       setShowNewChat(false)
       setActiveChatId(newChatId)
       setMobileChatOpen(true)
@@ -439,7 +488,7 @@ function App() {
 
         <div className="sidebar-heading">
           <div><span className="eyebrow">YOUR SPACE</span><h1>Messages</h1></div>
-          <button className="new-chat-button" onClick={() => { setChatError(''); setShowNewChat(true) }} aria-label="Start a new chat" title="Start a new chat"><Plus size={19} /></button>
+          <button className="new-chat-button" onClick={openNewChat} aria-label="Start a new chat" title="Start a new chat"><Plus size={19} /></button>
         </div>
 
         <label className="search-box">
@@ -461,7 +510,7 @@ function App() {
               <span className="empty-icon"><MessageCircle size={19} /></span>
               <strong>{search ? 'No matching chats' : 'No conversations yet'}</strong>
               <p>{search ? 'Try another search.' : 'Create a chat and invite people by their JDOK email.'}</p>
-              {!search && <button className="text-button" onClick={() => setShowNewChat(true)}>Start a chat <ArrowUpRight size={14} /></button>}
+              {!search && <button className="text-button" onClick={openNewChat}>Start a chat <ArrowUpRight size={14} /></button>}
             </div>
           )}
         </div>
@@ -558,7 +607,7 @@ function App() {
                 <span className="welcome-eyebrow"><span /> JUST FOR CONVERSATION</span>
                 <h2>Good conversations.<br /><em>Nothing extra.</em></h2>
                 <p className="welcome-copy">A quieter place to talk, share what matters, and keep the conversation focused.</p>
-                <button className="primary-button" onClick={() => setShowNewChat(true)}>Start a conversation <Plus size={17} /></button>
+                <button className="primary-button" onClick={openNewChat}>Start a conversation <Plus size={17} /></button>
                 <div className="welcome-trust"><span><UsersRound size={15} /> Firebase-powered chats</span><span className="trust-divider" /><span>Private beta</span></div>
               </>
             )}
@@ -569,16 +618,42 @@ function App() {
       {showNewChat && (
         <div className="modal-backdrop" role="presentation">
           <section className="dialog-card room-dialog" role="dialog" aria-modal="true" aria-labelledby="room-title">
-            <button className="dialog-close icon-button" onClick={() => setShowNewChat(false)} aria-label="Close">×</button>
+            <button className="dialog-close icon-button" type="button" onClick={() => setShowNewChat(false)} aria-label="Close">×</button>
             <div className="dialog-icon"><UsersRound size={19} /></div>
             <span className="eyebrow">NEW CONVERSATION</span>
             <h2 id="room-title">Make a little<br />space to talk.</h2>
-            <p className="dialog-description">Invite existing JDOK accounts by email. Separate multiple emails with commas.</p>
+            <p className="dialog-description">Search for existing JDOK accounts and select the people to invite.</p>
             <form className="dialog-form" onSubmit={startChat}>
               <label>Conversation name<input value={chatTitle} onChange={(event) => setChatTitle(event.target.value)} placeholder="Weekend plans" required maxLength={70} /></label>
-              <label>Invite members<input value={inviteEmails} onChange={(event) => setInviteEmails(event.target.value)} placeholder="friend@example.com, ..." /></label>
+              <label>Find people<input value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search by name or email" autoComplete="off" /></label>
+              <div className="directory-summary" aria-live="polite">
+                {selectedUserIds.length
+                  ? `${selectedUserIds.length} person${selectedUserIds.length === 1 ? '' : 's'} selected`
+                  : 'Select at least one person to invite'}
+              </div>
+              <div className="user-picker" aria-label="Available JDOK users">
+                {loadingUsers ? <p className="directory-empty" role="status">Loading JDOK users…</p>
+                  : directoryError ? <p className="form-error" role="alert">{directoryError}</p>
+                    : filteredUsers.length ? filteredUsers.map((directoryUser) => {
+                      const selected = selectedUserIds.includes(directoryUser.uid)
+                      return (
+                        <button
+                          className={`user-option ${selected ? 'user-option-selected' : ''}`}
+                          type="button"
+                          key={directoryUser.uid}
+                          aria-pressed={selected}
+                          onClick={() => toggleSelectedUser(directoryUser.uid)}
+                        >
+                          <span className="user-option-avatar">{initials(directoryUser.displayName || directoryUser.email)}</span>
+                          <span className="user-option-copy"><strong>{directoryUser.displayName || 'JDOK user'}</strong><small>{directoryUser.email}</small></span>
+                          <span className="user-option-check" aria-hidden="true">{selected && <Check size={15} />}</span>
+                        </button>
+                      )
+                    })
+                      : <p className="directory-empty">{availableUsers.length ? 'No users match that search.' : 'No other JDOK users are available yet.'}</p>}
+              </div>
               {chatError && <p className="form-error" role="alert">{chatError}</p>}
-              <button className="primary-button dialog-submit" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create conversation'} <ArrowUpRight size={16} /></button>
+              <button className="primary-button dialog-submit" type="submit" disabled={busy || loadingUsers || selectedUserIds.length === 0}>{busy ? 'Creating…' : 'Create conversation'} <ArrowUpRight size={16} /></button>
             </form>
             <p className="dialog-footnote"><ShieldAlert size={14} /> This beta does not provide end-to-end encryption.</p>
           </section>

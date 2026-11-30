@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -42,6 +43,12 @@ export interface ChatFile {
   name: string
   mimeType: string
   size: number
+}
+
+export interface ChatDirectoryUser {
+  uid: string
+  displayName: string
+  email: string
 }
 
 function chatsFromSnapshot(snapshot: QuerySnapshot<DocumentData>): Chat[] {
@@ -89,6 +96,19 @@ export function subscribeToMessages(
   return onSnapshot(messagesQuery, (snapshot) => {
     onChange(messagesFromSnapshot(snapshot))
   }, (error) => onError(error))
+}
+
+export async function listAvailableUsers(currentUid: string): Promise<ChatDirectoryUser[]> {
+  const { db } = requireFirebase()
+  const snapshot = await getDocs(collection(db, 'users'))
+  return snapshot.docs
+    .map((userDoc) => ({
+      uid: userDoc.id,
+      displayName: typeof userDoc.data().displayName === 'string' ? userDoc.data().displayName : '',
+      email: typeof userDoc.data().email === 'string' ? userDoc.data().email : '',
+    }))
+    .filter((directoryUser) => directoryUser.uid !== currentUid && directoryUser.email)
+    .sort((left, right) => left.displayName.localeCompare(right.displayName))
 }
 
 export async function createChat(title: string, memberEmails: string[], user: User) {

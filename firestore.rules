@@ -12,7 +12,8 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if signedIn() && request.auth.uid == userId;
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list: if signedIn();
       allow create, update: if signedIn()
         && request.auth.uid == userId
         && request.resource.data.uid == userId

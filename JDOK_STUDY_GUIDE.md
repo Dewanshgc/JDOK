@@ -263,18 +263,19 @@ are in `firebase.json`.
 
 ### C. Create a conversation and invite people
 
-1. The person enters a conversation name and email addresses in `App.tsx`.
-2. `startChat()` splits the addresses on commas, newlines, or semicolons and
-   calls `createChat()` in `src/lib/chat.ts`.
-3. The browser asks Firebase Authentication for a current ID token and sends
-   the title, email list, and token to `POST /chats`.
-4. `worker/src/index.ts` checks that the website origin is allowed and verifies
+1. The new-conversation dialog loads existing profiles with
+   `listAvailableUsers()` from `src/lib/chat.ts`.
+2. The signed-in person searches the directory by display name or email and
+   selects one or more accounts. The creator is not offered as an invitee.
+3. The person enters a conversation name and submits. `startChat()` passes the
+   selected email addresses to `createChat()` in `src/lib/chat.ts`.
+4. The browser asks Firebase Authentication for a current ID token and sends
+   the title, selected email list, and token to `POST /chats`.
+5. `worker/src/index.ts` checks that the website origin is allowed and verifies
    the token with Firebase Identity Toolkit. It gets the verified user's ID.
-5. The Worker validates the title and invite list, normalizes email casing,
-   removes duplicates, and enforces the participant limit.
-6. Using its server credential, the Worker queries the `users` collection for
-   existing accounts that match the invited emails. The invitees must already
-   have JDOK accounts.
+6. The Worker validates the title and invite list, normalizes email casing,
+   removes duplicates, enforces the participant limit, and confirms the
+   invitees already have JDOK accounts.
 7. The Worker creates a `chats/{chatId}` record containing the creator, member
    IDs, title, and timestamps.
 8. The browser's live conversation-list subscription receives the new record.
@@ -360,6 +361,9 @@ mistaken for a visible user feature.
   shared.
 - **Firestore Security Rules:** protect direct browser reads and writes.
   `firestore.rules` restricts chat and message access to signed-in members.
+  To support the user picker, signed-in accounts can list the basic user
+  profiles (display name and email); do not add sensitive profile fields to
+  this collection without revisiting that access policy.
 - **Worker credentials:** the service-account JSON grants server-side
   Firestore access. Drive OAuth secrets grant access to the configured Drive
   owner. These are privileged and must remain secret.

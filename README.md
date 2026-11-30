@@ -129,7 +129,7 @@ The Firebase production dependency audit is clean and the Worker dependency audi
 - `chats/{chatId}/messages/{messageId}`: text or attachment message metadata.
 - `chats/{chatId}/files/{fileId}`: private Drive file reference and metadata.
 
-Firestore rules allow chat reads/writes only to members. Chat creation and file metadata writes are performed by the Worker using its server credential; the Worker independently checks the Firebase user and chat membership before each operation.
+Signed-in users can list the basic `users` profiles (display name and email) so the new-conversation dialog can search and select existing JDOK accounts. Keep sensitive data out of this collection. Firestore rules allow chat reads/writes only to members. Chat creation and file metadata writes are performed by the Worker using its server credential; the Worker independently checks the Firebase user and chat membership before each operation.
 
 ## Before inviting real users
 
