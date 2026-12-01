@@ -16,6 +16,7 @@ interface ServiceAccount {
 }
 
 interface FirestoreDocument {
+  updateTime?: string
   fields?: Record<string, FirestoreValue>
 }
 
@@ -85,7 +86,7 @@ function getCorsHeaders(request: Request, env: Env) {
   }
 
   const headers = new Headers({
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-File-Name',
     'Access-Control-Max-Age': '3600',
     'Vary': 'Origin',
@@ -239,15 +240,46 @@ function fieldStrings(document: FirestoreDocument, name: string) {
   return document.fields?.[name]?.arrayValue?.values?.map((value) => value.stringValue ?? '') ?? []
 }
 
-async function requireChatMember(chatId: string, uid: string, env: Env) {
+function stringArrayField(values: string[]) {
+  return { arrayValue: { values: values.map((value) => ({ stringValue: value })) } }
+}
+
+async function updateChatFields(
+  chatId: string,
+  chat: FirestoreDocument,
+  env: Env,
+  values: Record<string, unknown>,
+) {
+  const query = new URLSearchParams()
+  for (const field of Object.keys(values)) query.append('updateMask.fieldPaths', field)
+  if (chat.updateTime) query.set('currentDocument.updateTime', chat.updateTime)
+  const response = await firestoreRequest(
+    env,
+    `documents/chats/${encodeURIComponent(chatId)}?${query.toString()}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ fields: values }),
+    },
+  )
+  if (response.status === 409 || response.status === 400) {
+    console.error('Chat update conflicted with another change', response.status)
+    throw new ApiError(409, 'This group changed at the same time. Refresh and try again.')
+  }
+  await firestoreJson<FirestoreDocument>(response, 'Chat update')
+}
+
+async function readChatDocument(chatId: string, env: Env) {
   if (!chatId || chatId.length > 128) throw new ApiError(400, 'A valid chat ID is required.')
-  const encodedChatId = encodeURIComponent(chatId)
-  const response = await firestoreRequest(env, `documents/chats/${encodedChatId}`)
-  const chat = await firestoreJson<FirestoreDocument>(response, 'Chat lookup')
+  const response = await firestoreRequest(env, `documents/chats/${encodeURIComponent(chatId)}`)
+  return firestoreJson<FirestoreDocument>(response, 'Chat lookup')
+}
+
+async function requireChatMember(chatId: string, uid: string, env: Env) {
+  const chat = await readChatDocument(chatId, env)
   if (!fieldStrings(chat, 'memberUids').includes(uid)) {
     throw new ApiError(403, 'You are not a member of this conversation.')
   }
-  return { createdBy: fieldString(chat, 'createdBy') }
+  return { createdBy: fieldString(chat, 'createdBy'), document: chat }
 }
 
 async function readLimitedBody(request: Request, maxBytes: number) {
@@ -337,6 +369,7 @@ async function createChat(request: Request, env: Env, uid: string) {
           title: { stringValue: title },
           createdBy: { stringValue: uid },
           memberUids: { arrayValue: { values: [uid, ...invitedUids].map((memberUid) => ({ stringValue: memberUid })) } },
+          isGroup: { booleanValue: invitedUids.length > 1 },
           createdAt: { timestampValue: now },
           updatedAt: { timestampValue: now },
           lastMessageAt: { timestampValue: now },
@@ -347,6 +380,116 @@ async function createChat(request: Request, env: Env, uid: string) {
   )
   await firestoreJson<FirestoreDocument>(response, 'Chat creation')
   return jsonResponse({ chatId, memberUids: [uid, ...invitedUids] }, 201, getCorsHeaders(request, env))
+}
+
+async function readJsonBody<T>(request: Request): Promise<T> {
+  const bodyBytes = await readLimitedBody(request, 32 * 1024)
+  try {
+    return JSON.parse(new TextDecoder().decode(bodyBytes)) as T
+  } catch {
+    throw new ApiError(400, 'The request is not valid JSON.')
+  }
+}
+
+async function renameChat(request: Request, env: Env, uid: string, chatId: string, corsHeaders: Headers) {
+  const { createdBy, document } = await requireChatMember(chatId, uid, env)
+  if (createdBy !== uid) throw new ApiError(403, 'Only the group creator can change its name.')
+  const body = await readJsonBody<{ title?: unknown }>(request)
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  if (!title || title.length > 70) throw new ApiError(400, 'Group name must be between 1 and 70 characters.')
+  await updateChatFields(chatId, document, env, {
+    title: { stringValue: title },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  return jsonResponse({ success: true }, 200, corsHeaders)
+}
+
+async function addChatMembers(request: Request, env: Env, uid: string, chatId: string, corsHeaders: Headers) {
+  const { createdBy, document } = await requireChatMember(chatId, uid, env)
+  if (createdBy !== uid) throw new ApiError(403, 'Only the group creator can add members.')
+  const body = await readJsonBody<{ memberEmails?: unknown }>(request)
+  if (!Array.isArray(body.memberEmails)
+    || body.memberEmails.some((email) => typeof email !== 'string' || email.length > 254)) {
+    throw new ApiError(400, 'Invite members as a list of email addresses.')
+  }
+
+  const emails = [...new Set((body.memberEmails as string[]).map((email) => email.trim().toLowerCase()).filter(Boolean))]
+  if (!emails.length) throw new ApiError(400, 'Select at least one member to add.')
+  const currentMembers = fieldStrings(document, 'memberUids')
+  if (currentMembers.length + emails.length > MAX_CHAT_MEMBERS) {
+    throw new ApiError(400, `A conversation can have up to ${MAX_CHAT_MEMBERS} members.`)
+  }
+
+  const queryResponse = await firestoreRequest(env, 'documents:runQuery', {
+    method: 'POST',
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'users' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'email' },
+            op: 'IN',
+            value: { arrayValue: { values: emails.map((email) => ({ stringValue: email })) } },
+          },
+        },
+        limit: MAX_CHAT_MEMBERS,
+      },
+    }),
+  })
+  const queryResults = await firestoreJson<{ document?: FirestoreDocument }[]>(queryResponse, 'Invite lookup')
+  const invitedUids = queryResults
+    .map((result) => result.document?.fields?.uid?.stringValue)
+    .filter((memberUid): memberUid is string => Boolean(memberUid))
+  const invitedEmails = queryResults
+    .map((result) => result.document?.fields?.email?.stringValue)
+    .filter((email): email is string => Boolean(email))
+  const missingEmail = emails.find((email) => !invitedEmails.includes(email))
+  if (missingEmail) throw new ApiError(404, `No JDOK account was found for ${missingEmail}.`)
+  if (invitedUids.some((memberUid) => currentMembers.includes(memberUid))) {
+    throw new ApiError(400, 'One or more selected people are already in this group.')
+  }
+
+  const members = [...currentMembers, ...invitedUids]
+  await updateChatFields(chatId, document, env, {
+    memberUids: stringArrayField(members),
+    isGroup: { booleanValue: true },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  return jsonResponse({ memberUids: members }, 200, corsHeaders)
+}
+
+async function removeChatMember(
+  env: Env,
+  actorUid: string,
+  chatId: string,
+  memberUid: string,
+  corsHeaders: Headers,
+) {
+  const { createdBy, document } = await requireChatMember(chatId, actorUid, env)
+  const members = fieldStrings(document, 'memberUids')
+  if (!members.includes(memberUid)) throw new ApiError(404, 'That member is no longer in this conversation.')
+  if (actorUid !== createdBy && actorUid !== memberUid) {
+    throw new ApiError(403, 'Only the group creator can remove other members.')
+  }
+  const remainingMembers = members.filter((uid) => uid !== memberUid)
+  const nextCreator = memberUid === createdBy ? remainingMembers[0] ?? createdBy : createdBy
+  await updateChatFields(chatId, document, env, {
+    memberUids: stringArrayField(remainingMembers),
+    createdBy: { stringValue: nextCreator },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  return jsonResponse({ memberUids: remainingMembers }, 200, corsHeaders)
+}
+
+async function deleteChatForEveryone(env: Env, uid: string, chatId: string, corsHeaders: Headers) {
+  const { createdBy, document } = await requireChatMember(chatId, uid, env)
+  if (createdBy !== uid) throw new ApiError(403, 'Only the group creator can delete this group for everyone.')
+  await updateChatFields(chatId, document, env, {
+    memberUids: stringArrayField([]),
+    deleted: { booleanValue: true },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  return jsonResponse({ success: true }, 200, corsHeaders)
 }
 
 function cleanFilename(rawName: string) {
@@ -642,6 +785,25 @@ export default {
       if (request.method === 'POST' && url.pathname === '/chats') {
         const { uid } = await authenticate(request, env)
         return await createChat(request, env, uid)
+      }
+
+      const chatRoute = url.pathname.match(/^\/chats\/([^/]+)(?:\/members(?:\/([^/]+))?)?$/)
+      if (chatRoute) {
+        const { uid } = await authenticate(request, env)
+        const chatId = decodeURIComponent(chatRoute[1])
+        const memberUid = chatRoute[2] ? decodeURIComponent(chatRoute[2]) : ''
+        if (request.method === 'PATCH' && !url.pathname.includes('/members')) {
+          return await renameChat(request, env, uid, chatId, corsHeaders)
+        }
+        if (request.method === 'POST' && url.pathname.endsWith('/members')) {
+          return await addChatMembers(request, env, uid, chatId, corsHeaders)
+        }
+        if (request.method === 'DELETE' && memberUid) {
+          return await removeChatMember(env, uid, chatId, memberUid, corsHeaders)
+        }
+        if (request.method === 'DELETE' && !url.pathname.includes('/members')) {
+          return await deleteChatForEveryone(env, uid, chatId, corsHeaders)
+        }
       }
 
       if (request.method === 'POST' && url.pathname === '/media/upload') {

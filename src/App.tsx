@@ -11,14 +11,18 @@ import {
   MessageCircle,
   MoreHorizontal,
   Palette,
+  Pencil,
   Phone,
   Plus,
   Search,
   Send,
   ShieldAlert,
+  Trash2,
   UserRound,
+  UserPlus,
   UsersRound,
   Video,
+  X,
 } from 'lucide-react'
 import {
   createUserWithEmailAndPassword,
@@ -35,9 +39,16 @@ import {
 } from 'firebase/firestore'
 import {
   createChat,
+  addChatMembers,
+  deleteChat,
+  deleteMessage,
+  editTextMessage,
   downloadFile,
+  listChatMembers,
   listAvailableUsers,
+  removeChatMember,
   removeFile,
+  renameChat,
   sendFileMessage,
   sendTextMessage,
   subscribeToMessages,
@@ -284,15 +295,24 @@ function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState('')
+  const [editingMessageId, setEditingMessageId] = useState('')
   const [chatTitle, setChatTitle] = useState('')
+  const [groupNameDraft, setGroupNameDraft] = useState('')
   const [availableUsers, setAvailableUsers] = useState<ChatDirectoryUser[]>([])
+  const [chatMembers, setChatMembers] = useState<ChatDirectoryUser[]>([])
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
+  const [selectedAddMemberIds, setSelectedAddMemberIds] = useState<string[]>([])
+  const [mentionedUids, setMentionedUids] = useState<string[]>([])
+  const [memberSearch, setMemberSearch] = useState('')
   const [userSearch, setUserSearch] = useState('')
   const [loadingUsers, setLoadingUsers] = useState(false)
+  const [loadingChatMembers, setLoadingChatMembers] = useState(false)
+  const [savingGroup, setSavingGroup] = useState(false)
   const [directoryError, setDirectoryError] = useState('')
   const [showNewChat, setShowNewChat] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [showChatDetails, setShowChatDetails] = useState(false)
+  const [showMentionPicker, setShowMentionPicker] = useState(false)
   const [featureNotice, setFeatureNotice] = useState('')
   const [pendingChat, setPendingChat] = useState<Chat | null>(null)
   const [busy, setBusy] = useState(false)
@@ -301,11 +321,23 @@ function App() {
   const [chatError, setChatError] = useState('')
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const hasAutoOpenedChatRef = useRef(false)
+  const activeChatIdRef = useRef('')
   const pendingChatIdRef = useRef('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const documentInputRef = useRef<HTMLInputElement>(null)
+
+  function selectChat(chatId: string) {
+    if (activeChatIdRef.current !== chatId) {
+      setDraft('')
+      setEditingMessageId('')
+      setMentionedUids([])
+      setShowMentionPicker(false)
+    }
+    activeChatIdRef.current = chatId
+    setActiveChatId(chatId)
+  }
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -330,7 +362,7 @@ function App() {
   useEffect(() => {
     if (!user) {
       setChats([])
-      setActiveChatId('')
+      selectChat('')
       setMobileChatOpen(false)
       hasAutoOpenedChatRef.current = false
       pendingChatIdRef.current = ''
@@ -350,12 +382,12 @@ function App() {
           pendingChatIdRef.current = ''
           setPendingChat(null)
         }
-        setActiveChatId(pendingChatId)
+        selectChat(pendingChatId)
         return
       }
-      setActiveChatId((current) => current && nextChats.some((chat) => chat.id === current)
-        ? current
-        : nextChats[0]?.id ?? '')
+      const currentChatStillExists = activeChatIdRef.current
+        && nextChats.some((chat) => chat.id === activeChatIdRef.current)
+      selectChat(currentChatStillExists ? activeChatIdRef.current : nextChats[0]?.id ?? '')
     }, (error) => setPageError(error.message))
   }, [user])
 
@@ -380,6 +412,10 @@ function App() {
       || directoryUser.displayName.toLocaleLowerCase().includes(searchTerm)
       || directoryUser.email.toLocaleLowerCase().includes(searchTerm)
   })
+  const isGroupChat = Boolean(activeChat && (activeChat.isGroup ?? activeChat.memberUids.length > 2))
+  const addableMembers = availableUsers.filter((directoryUser) =>
+    !activeChat?.memberUids.includes(directoryUser.uid)
+    && `${directoryUser.displayName} ${directoryUser.email}`.toLocaleLowerCase().includes(memberSearch.trim().toLocaleLowerCase()))
 
   async function openNewChat() {
     if (!user) return
@@ -410,6 +446,148 @@ function App() {
     }
     setDirectoryError('')
     setSelectedUserIds((current) => [...current, uid])
+  }
+
+  async function openChatDetails() {
+    if (!activeChat || !user) return
+    setShowChatDetails(true)
+    setChatError('')
+    setGroupNameDraft(activeChat.title)
+    setSelectedAddMemberIds([])
+    setMemberSearch('')
+    setLoadingChatMembers(true)
+    try {
+      const [members, users] = await Promise.all([
+        listChatMembers(activeChat.memberUids),
+        listAvailableUsers(user.uid),
+      ])
+      setChatMembers(members)
+      setAvailableUsers(users)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setLoadingChatMembers(false)
+    }
+  }
+
+  function toggleAddMember(uid: string) {
+    setSelectedAddMemberIds((current) => current.includes(uid)
+      ? current.filter((selectedUid) => selectedUid !== uid)
+      : [...current, uid])
+  }
+
+  async function saveGroupName() {
+    if (!activeChat || !user || !groupNameDraft.trim() || savingGroup) return
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      await renameChat(activeChat.id, groupNameDraft.trim(), user)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function addMembersToGroup() {
+    if (!activeChat || !user || !selectedAddMemberIds.length || savingGroup) return
+    const emails = availableUsers
+      .filter((directoryUser) => selectedAddMemberIds.includes(directoryUser.uid))
+      .map((directoryUser) => directoryUser.email)
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      const memberUids = await addChatMembers(activeChat.id, emails, user)
+      setChatMembers(await listChatMembers(memberUids))
+      setSelectedAddMemberIds([])
+      setMemberSearch('')
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function removeMemberFromGroup(member: ChatDirectoryUser) {
+    if (!activeChat || !user || savingGroup) return
+    if (!window.confirm(`Remove ${member.displayName || member.email} from this group?`)) return
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      await removeChatMember(activeChat.id, member.uid, user)
+      setChatMembers((current) => current.filter((chatMember) => chatMember.uid !== member.uid))
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function leaveConversation() {
+    if (!activeChat || !user || savingGroup) return
+    if (!window.confirm('Leave and remove this conversation from your chat list?')) return
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      await removeChatMember(activeChat.id, user.uid, user)
+      pendingChatIdRef.current = ''
+      selectChat('')
+      setShowChatDetails(false)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function deleteGroupForEveryone() {
+    if (!activeChat || !user || savingGroup) return
+    if (!window.confirm('Delete this group for everyone? Members will lose access to the conversation and its messages. This does not remove previously uploaded files from the shared Google Drive.')) return
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      await deleteChat(activeChat.id, user)
+      pendingChatIdRef.current = ''
+      selectChat('')
+      setShowChatDetails(false)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function deleteOwnMessage(message: ChatMessage) {
+    if (!activeChat || !user || busy) return
+    if (!window.confirm('Delete this message for everyone in the conversation?')) return
+    setBusy(true)
+    setChatError('')
+    try {
+      await deleteMessage(activeChat, message, user)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function addMention(member: ChatDirectoryUser) {
+    const mentionText = `@${member.displayName || member.email.split('@')[0]}`
+    setDraft((current) => `${current}${current && !current.endsWith(' ') ? ' ' : ''}${mentionText} `)
+    setMentionedUids((current) => current.includes(member.uid) ? current : [...current, member.uid])
+  }
+
+  async function toggleMentionPicker() {
+    if (!activeChat || !user) return
+    if (!showMentionPicker) {
+      try {
+        setChatMembers(await listChatMembers(activeChat.memberUids))
+      } catch (error) {
+        setChatError(errorText(error))
+        return
+      }
+    }
+    setShowMentionPicker((current) => !current)
   }
 
   async function logout() {
@@ -445,12 +623,13 @@ function App() {
         title: chatTitle.trim(),
         createdBy: user.uid,
         memberUids: result.memberUids,
+        isGroup: emails.length > 1,
       }
       pendingChatIdRef.current = newChatId
       setPendingChat(nextChat)
       setChatTitle('')
       setShowNewChat(false)
-      setActiveChatId(newChatId)
+      selectChat(newChatId)
       setMobileChatOpen(true)
     } catch (error) {
       setChatError(errorText(error))
@@ -465,13 +644,38 @@ function App() {
     setChatError('')
     setBusy(true)
     try {
-      await sendTextMessage(activeChat, user, draft.trim())
+      if (editingMessageId) {
+        const message = messages.find((current) => current.id === editingMessageId)
+        if (!message) throw new Error('This message is no longer available to edit.')
+        await editTextMessage(activeChat, message, user, draft)
+        setEditingMessageId('')
+      } else {
+        const currentMentions = mentionedUids.filter((uid) => {
+          const member = chatMembers.find((chatMember) => chatMember.uid === uid)
+          const name = member?.displayName || member?.email.split('@')[0] || ''
+          return name && draft.includes(`@${name}`)
+        })
+        await sendTextMessage(activeChat, user, draft.trim(), currentMentions)
+      }
       setDraft('')
+      setMentionedUids([])
     } catch (error) {
       setChatError(errorText(error))
     } finally {
       setBusy(false)
     }
+  }
+
+  function startMessageEdit(message: ChatMessage) {
+    setDraft(message.text ?? '')
+    setEditingMessageId(message.id)
+    setMentionedUids([])
+    setShowMentionPicker(false)
+  }
+
+  function cancelMessageEdit() {
+    setDraft('')
+    setEditingMessageId('')
   }
 
   async function handleFileSelected(event: ChangeEvent<HTMLInputElement>) {
@@ -569,7 +773,7 @@ function App() {
 
         <div className="conversation-list">
           {filteredChats.length ? filteredChats.map((chat) => (
-            <button className={`conversation-item ${chat.id === activeChatId ? 'selected' : ''}`} key={chat.id} onClick={() => { pendingChatIdRef.current = ''; setActiveChatId(chat.id); setMobileChatOpen(true); setChatError('') }}>
+            <button className={`conversation-item ${chat.id === activeChatId ? 'selected' : ''}`} key={chat.id} onClick={() => { pendingChatIdRef.current = ''; selectChat(chat.id); setMobileChatOpen(true); setChatError('') }}>
               <span className="avatar avatar-room avatar-1">{initials(chat.title)}</span>
               <span className="conversation-copy">
                 <span className="conversation-title-row"><strong>{chat.title}</strong><time>{formatTime(chat.lastMessageAt)}</time></span>
@@ -604,11 +808,14 @@ function App() {
             <header className="chat-header">
               <button className="icon-button back-button" type="button" onClick={() => setMobileChatOpen(false)} aria-label="Back to conversations">←</button>
               <div className="avatar avatar-room avatar-chat">{initials(activeChat.title)}</div>
-              <div className="chat-heading"><h2>{activeChat.title}</h2><span><UsersRound size={12} /> {activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}</span></div>
+              <button className="chat-heading chat-members-button" type="button" onClick={openChatDetails} aria-label={`View ${activeChat.memberUids.length} conversation members`}>
+                <h2>{activeChat.title}</h2>
+                <span><UsersRound size={12} /> {activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}</span>
+              </button>
               <div className="chat-header-actions">
                 <button className="icon-button call-action" type="button" aria-label="Voice call, coming soon" title="Voice calls are not available yet" onClick={() => setFeatureNotice('Voice calling is not available yet. JDOK needs a calling service before this can connect a call.')}><Phone size={18} /></button>
                 <button className="icon-button call-action" type="button" aria-label="Video call, coming soon" title="Video calls are not available yet" onClick={() => setFeatureNotice('Video calling is not available yet. JDOK needs WebRTC signaling and a relay service before this can connect a call.')}><Video size={18} /></button>
-                <button className="icon-button" type="button" aria-label="Conversation details" title="Conversation details" onClick={() => setShowChatDetails(true)}><UsersRound size={18} /></button>
+                <button className="icon-button" type="button" aria-label="Conversation details" title="Conversation details" onClick={openChatDetails}><MoreHorizontal size={18} /></button>
               </div>
             </header>
 
@@ -633,6 +840,10 @@ function App() {
                           </div>
                         )}
                         <span className="message-time">{formatTime(message.createdAt)}{own && <CheckCheck size={13} />}</span>
+                        {message.editedAt && <span className="message-edited">(edited)</span>}
+                        {message.mentions?.includes(user.uid) && <span className="mention-ping">You were pinged</span>}
+                        {own && message.type === 'text' && <button className="message-edit" type="button" onClick={() => startMessageEdit(message)} disabled={busy} aria-label="Edit your message" title="Edit message"><Pencil size={13} /> Edit</button>}
+                        {own && <button className="message-delete" type="button" onClick={() => deleteOwnMessage(message)} disabled={busy} aria-label="Delete your message" title="Delete for everyone"><Trash2 size={13} /> Delete</button>}
                       </div>
                     </div>
                   </div>
@@ -646,15 +857,34 @@ function App() {
               <input ref={videoInputRef} className="visually-hidden" type="file" accept="video/mp4,video/webm" onChange={handleFileSelected} />
               <input ref={documentInputRef} className="visually-hidden" type="file" accept="application/pdf,text/plain,.docx,.xlsx" onChange={handleFileSelected} />
               <div className="composer-actions" aria-label="Share a file">
-                <button className="composer-tool" type="button" onClick={() => imageInputRef.current?.click()} disabled={busy || uploading} aria-label="Choose an image" title="Choose an image"><Image size={17} /><span>Photo</span></button>
-                <button className="composer-tool" type="button" onClick={() => videoInputRef.current?.click()} disabled={busy || uploading} aria-label="Choose a video" title="Choose a video"><Video size={17} /><span>Video</span></button>
-                <button className="composer-tool" type="button" onClick={() => documentInputRef.current?.click()} disabled={busy || uploading} aria-label="Choose a document" title="Choose a document"><FileText size={17} /><span>Document</span></button>
+                <button className="composer-tool" type="button" onClick={() => imageInputRef.current?.click()} disabled={busy || uploading || Boolean(editingMessageId)} aria-label="Choose an image" title="Choose an image"><Image size={17} /><span>Photo</span></button>
+                <button className="composer-tool" type="button" onClick={() => videoInputRef.current?.click()} disabled={busy || uploading || Boolean(editingMessageId)} aria-label="Choose a video" title="Choose a video"><Video size={17} /><span>Video</span></button>
+                <button className="composer-tool" type="button" onClick={() => documentInputRef.current?.click()} disabled={busy || uploading || Boolean(editingMessageId)} aria-label="Choose a document" title="Choose a document"><FileText size={17} /><span>Document</span></button>
                 {uploading && <span className="upload-status" role="status">Uploading…</span>}
               </div>
+              {editingMessageId && <div className="editing-banner"><span>Editing message</span><button type="button" onClick={cancelMessageEdit} disabled={busy}><X size={14} /> Cancel</button></div>}
               <div className="message-entry">
-                <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={uploading ? 'Uploading file…' : 'Write a message…'} aria-label="Write a message" maxLength={4000} disabled={uploading} />
-                <button className="send-button" type="submit" disabled={!draft.trim() || busy || uploading} aria-label="Send message" title="Send message"><Send size={17} /></button>
+                {!editingMessageId && isGroupChat && <button
+                  className={`mention-trigger ${showMentionPicker ? 'mention-trigger-active' : ''}`}
+                  type="button"
+                  aria-label="Ping a group member"
+                  title="Ping a group member with an @mention"
+                  onClick={toggleMentionPicker}
+                  disabled={chatMembers.length <= 1}
+                >@</button>}
+                <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={editingMessageId ? 'Edit your message…' : uploading ? 'Uploading file…' : 'Write a message…'} aria-label={editingMessageId ? 'Edit your message' : 'Write a message'} maxLength={4000} disabled={uploading} />
+                <button className="send-button" type="submit" disabled={!draft.trim() || busy || uploading} aria-label={editingMessageId ? 'Save edited message' : 'Send message'} title={editingMessageId ? 'Save edit' : 'Send message'}>{editingMessageId ? <Check size={17} /> : <Send size={17} />}</button>
               </div>
+              {showMentionPicker && isGroupChat && !editingMessageId && (
+                <div className="mention-picker" role="group" aria-label="Choose a member to ping">
+                  <span>Ping a member</span>
+                  {chatMembers.filter((member) => member.uid !== user.uid).map((member) => (
+                    <button key={member.uid} type="button" onClick={() => addMention(member)}>
+                      @{member.displayName || member.email.split('@')[0]}
+                    </button>
+                  ))}
+                </div>
+              )}
             </form>
             <div className="composer-note">Messages and files are not end-to-end encrypted yet. Use test data only.</div>
           </div>
@@ -751,13 +981,69 @@ function App() {
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setShowChatDetails(false)
         }}>
-          <section className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="chat-details-title">
+          <section className="dialog-card chat-details-card" role="dialog" aria-modal="true" aria-labelledby="chat-details-title">
             <button className="dialog-close icon-button" type="button" onClick={() => setShowChatDetails(false)} aria-label="Close">×</button>
             <div className="dialog-icon"><UsersRound size={19} /></div>
-            <span className="eyebrow">CONVERSATION DETAILS</span>
+            <span className="eyebrow">{isGroupChat ? 'GROUP DETAILS' : 'CONVERSATION DETAILS'}</span>
             <h2 id="chat-details-title">{activeChat.title}</h2>
-            <p className="dialog-description">{activeChat.memberUids.length} participant{activeChat.memberUids.length === 1 ? '' : 's'} in this conversation.</p>
-            <p className="dialog-footnote">{activeChat.createdBy === user.uid ? 'You created this conversation.' : 'This conversation was created by another member.'} Participant profiles are not shown in this beta.</p>
+            {isGroupChat && activeChat.createdBy === user.uid && (
+              <div className="group-edit-section">
+                <label className="dialog-form-label" htmlFor="group-name">Change group name</label>
+                <div className="group-edit-row">
+                  <input id="group-name" value={groupNameDraft} onChange={(event) => setGroupNameDraft(event.target.value)} maxLength={70} />
+                  <button className="primary-button group-save-button" type="button" onClick={saveGroupName} disabled={savingGroup || !groupNameDraft.trim() || groupNameDraft.trim() === activeChat.title}>Save</button>
+                </div>
+              </div>
+            )}
+            <p className="dialog-description">{activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}{activeChat.createdBy === user.uid ? ' · You are the group creator' : ''}</p>
+            {chatError && <p className="form-error" role="alert">{chatError}</p>}
+            <div className="group-member-list" aria-label="Conversation members">
+              {loadingChatMembers ? <p className="directory-empty">Loading members…</p> : chatMembers.map((member) => (
+                <div className="group-member-row" key={member.uid}>
+                  <span className="user-option-avatar">{initials(member.displayName || member.email || 'M')}</span>
+                  <span className="user-option-copy">
+                    <strong>{member.displayName || 'JDOK member'}{member.uid === activeChat.createdBy ? ' · Creator' : ''}</strong>
+                    <small>{member.email}</small>
+                  </span>
+                  {isGroupChat && activeChat.createdBy === user.uid && member.uid !== user.uid && (
+                    <button className="icon-button member-remove-button" type="button" onClick={() => removeMemberFromGroup(member)} disabled={savingGroup} aria-label={`Remove ${member.displayName || member.email}`} title="Remove from group"><Trash2 size={15} /></button>
+                  )}
+                </div>
+              ))}
+            </div>
+            {isGroupChat && activeChat.createdBy === user.uid && (
+              <div className="group-edit-section">
+                <label className="dialog-form-label" htmlFor="group-member-search">Add people</label>
+                <input id="group-member-search" className="group-member-search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Search by name or email" />
+                <div className="group-add-picker">
+                  {addableMembers.length ? addableMembers.map((member) => {
+                    const selected = selectedAddMemberIds.includes(member.uid)
+                    return (
+                      <button className={`group-add-option ${selected ? 'group-add-option-selected' : ''}`} key={member.uid} type="button" onClick={() => toggleAddMember(member.uid)}>
+                        <span className="user-option-copy"><strong>{member.displayName || 'JDOK member'}</strong><small>{member.email}</small></span>
+                        <Check size={16} />
+                      </button>
+                    )
+                  }) : <p className="directory-empty">No more matching users.</p>}
+                </div>
+                <button className="primary-button group-add-button" type="button" onClick={addMembersToGroup} disabled={savingGroup || selectedAddMemberIds.length === 0}>
+                  <UserPlus size={15} /> Add selected members
+                </button>
+              </div>
+            )}
+            <p className="dialog-footnote">{isGroupChat
+              ? 'Use @ in a message to ping a member in the conversation. These are in-chat mentions, not push notifications.'
+              : 'Conversation members can be viewed here.'}</p>
+            <div className="group-danger-actions">
+              <button className="danger-outline-button" type="button" onClick={leaveConversation} disabled={savingGroup}>
+                {isGroupChat ? 'Leave group' : 'Delete conversation for me'}
+              </button>
+              {isGroupChat && activeChat.createdBy === user.uid && (
+                <button className="danger-button" type="button" onClick={deleteGroupForEveryone} disabled={savingGroup}>
+                  Delete group for everyone
+                </button>
+              )}
+            </div>
           </section>
         </div>
       )}

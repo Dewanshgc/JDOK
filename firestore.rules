@@ -51,7 +51,13 @@ service cloud.firestore {
               && request.resource.data.text is string
               && request.resource.data.text.size() > 0
               && request.resource.data.text.size() <= 4000
-              && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'type', 'text', 'createdAt']))
+              && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'type', 'text', 'mentions', 'createdAt'])
+              && (!('mentions' in request.resource.data)
+                || (request.resource.data.mentions is list
+                  && request.resource.data.mentions.size() <= 30
+                  && request.resource.data.mentions.hasOnly(
+                    get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids
+                  ))))
             ||
             (request.resource.data.type == 'file'
               && request.resource.data.fileId is string
@@ -65,7 +71,16 @@ service cloud.firestore {
               && request.resource.data.size <= 20971520
               && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'type', 'fileId', 'fileName', 'mimeType', 'size', 'createdAt']))
           );
-        allow update: if false;
+        allow update: if isMember(chatId)
+          && resource.data.senderId == request.auth.uid
+          && request.resource.data.senderId == resource.data.senderId
+          && request.resource.data.type == 'text'
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.editedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['text', 'editedAt']);
         allow delete: if isMember(chatId) && resource.data.senderId == request.auth.uid;
       }
 

@@ -6,6 +6,7 @@ JDOK is a chat-only web app/PWA built with React, TypeScript, Vite, Firebase, an
 
 - Email/password accounts, one-to-one and group chats, text messages, and private attachments.
 - Four selectable themes (Light, Dark, Warm, and Blue), saved in the current browser.
+- Group controls for viewing members, creator-managed rename/add/remove, @mentions, editing/deleting your own text messages, leaving a chat, and creator-only group deletion.
 - JPEG, PNG, WebP, GIF, MP4, WebM, PDF, TXT, DOCX, and XLSX uploads up to 20 MB per file.
 - The Worker checks Firebase sign-in and chat membership before it uses the central Drive account. Drive credentials are never sent to the browser and Drive files are not made public.
 - **This release is not end-to-end encrypted (E2EE).** Firebase/Drive encryption at rest does not mean only chat participants can read message contents. Use test data until a maintained E2EE design is implemented and independently reviewed.

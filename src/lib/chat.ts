@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -20,6 +21,7 @@ export interface Chat {
   title: string
   createdBy: string
   memberUids: string[]
+  isGroup?: boolean
   updatedAt?: Timestamp
   lastMessagePreview?: string
   lastMessageAt?: Timestamp
@@ -35,7 +37,9 @@ export interface ChatMessage {
   fileName?: string
   mimeType?: string
   size?: number
+  mentions?: string[]
   createdAt?: Timestamp
+  editedAt?: Timestamp
 }
 
 export interface ChatFile {
@@ -111,26 +115,87 @@ export async function listAvailableUsers(currentUid: string): Promise<ChatDirect
     .sort((left, right) => left.displayName.localeCompare(right.displayName))
 }
 
-export async function createChat(title: string, memberEmails: string[], user: User) {
-  if (!apiBaseUrl) throw new Error('VITE_API_BASE_URL is missing from configuration.')
+export async function listChatMembers(memberUids: string[]): Promise<ChatDirectoryUser[]> {
+  const { db } = requireFirebase()
+  const snapshot = await getDocs(collection(db, 'users'))
+  const membersByUid = new Map(snapshot.docs.map((userDoc) => {
+    const data = userDoc.data()
+    return [userDoc.id, {
+      uid: userDoc.id,
+      displayName: typeof data.displayName === 'string' ? data.displayName : '',
+      email: typeof data.email === 'string' ? data.email : '',
+    }]
+  }))
+  return memberUids.map((uid) => membersByUid.get(uid) ?? {
+    uid,
+    displayName: 'JDOK member',
+    email: '',
+  })
+}
 
+async function chatApiRequest<T>(
+  path: string,
+  user: User,
+  init: RequestInit = {},
+): Promise<T> {
+  if (!apiBaseUrl) throw new Error('VITE_API_BASE_URL is missing from configuration.')
   const token = await getIdToken(user)
-  const response = await fetch(`${apiBaseUrl}/chats`, {
-    method: 'POST',
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    ...init,
     headers: {
       Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init.headers,
     },
-    body: JSON.stringify({ title, memberEmails }),
   })
-  const result = await response.json() as { chatId?: string; memberUids?: string[]; error?: string }
-  if (!response.ok || !result.chatId) {
-    throw new Error(result.error || `Chat creation failed (${response.status}).`)
+  const result = response.status === 204 ? undefined : await response.json() as { error?: string } & T
+  if (!response.ok) {
+    const error = response.status === 404 && result?.error === 'API route not found.'
+      ? 'This deployed JDOK API is missing the conversation-management route. Run the Deploy JDOK workflow with the latest code, then try again.'
+      : result?.error || `JDOK request failed (${response.status}).`
+    throw new Error(error)
   }
+  return result as T
+}
+
+export async function createChat(title: string, memberEmails: string[], user: User) {
+  const result = await chatApiRequest<{ chatId?: string; memberUids?: string[] }>(
+    '/chats',
+    user,
+    { method: 'POST', body: JSON.stringify({ title, memberEmails }) },
+  )
+  if (!result.chatId) throw new Error('Chat creation did not return a chat ID.')
   return { chatId: result.chatId, memberUids: result.memberUids ?? [user.uid] }
 }
 
-export async function sendTextMessage(chat: Chat, user: User, text: string) {
+export async function renameChat(chatId: string, title: string, user: User) {
+  await chatApiRequest(`/chats/${encodeURIComponent(chatId)}`, user, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  })
+}
+
+export async function addChatMembers(chatId: string, memberEmails: string[], user: User) {
+  const result = await chatApiRequest<{ memberUids?: string[] }>(`/chats/${encodeURIComponent(chatId)}/members`, user, {
+    method: 'POST',
+    body: JSON.stringify({ memberEmails }),
+  })
+  return result.memberUids ?? []
+}
+
+export async function removeChatMember(chatId: string, memberUid: string, user: User) {
+  await chatApiRequest(
+    `/chats/${encodeURIComponent(chatId)}/members/${encodeURIComponent(memberUid)}`,
+    user,
+    { method: 'DELETE' },
+  )
+}
+
+export async function deleteChat(chatId: string, user: User) {
+  await chatApiRequest(`/chats/${encodeURIComponent(chatId)}`, user, { method: 'DELETE' })
+}
+
+export async function sendTextMessage(chat: Chat, user: User, text: string, mentions: string[] = []) {
   const { db } = requireFirebase()
   const messageCollection = collection(db, 'chats', chat.id, 'messages')
   const messageRef = doc(messageCollection)
@@ -141,6 +206,7 @@ export async function sendTextMessage(chat: Chat, user: User, text: string) {
     senderName: user.displayName || user.email || 'JDOK user',
     type: 'text',
     text,
+    ...(mentions.length ? { mentions: [...new Set(mentions)] } : {}),
     createdAt: serverTimestamp(),
   })
   batch.update(doc(db, 'chats', chat.id), {
@@ -149,6 +215,65 @@ export async function sendTextMessage(chat: Chat, user: User, text: string) {
     updatedAt: serverTimestamp(),
   })
   await batch.commit()
+}
+
+export async function editTextMessage(chat: Chat, message: ChatMessage, user: User, text: string) {
+  const updatedText = text.trim()
+  if (message.senderId !== user.uid || message.type !== 'text') {
+    throw new Error('You can only edit your own text messages.')
+  }
+  if (!updatedText || updatedText.length > 4000) {
+    throw new Error('Messages must contain 1 to 4,000 characters.')
+  }
+
+  const { db } = requireFirebase()
+  const messageRef = doc(db, 'chats', chat.id, 'messages', message.id)
+  const batch = writeBatch(db)
+  batch.update(messageRef, {
+    text: updatedText,
+    editedAt: serverTimestamp(),
+  })
+
+  const latestMessages = await getDocs(query(
+    collection(db, 'chats', chat.id, 'messages'),
+    orderBy('createdAt', 'desc'),
+    limit(1),
+  ))
+  if (latestMessages.docs[0]?.id === message.id) {
+    batch.update(doc(db, 'chats', chat.id), {
+      lastMessagePreview: updatedText.slice(0, 120),
+      lastMessageAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  }
+  await batch.commit()
+}
+
+export async function deleteMessage(chat: Chat, message: ChatMessage, user: User) {
+  const { db } = requireFirebase()
+  const messageRef = doc(db, 'chats', chat.id, 'messages', message.id)
+  const latestMessages = await getDocs(query(
+    collection(db, 'chats', chat.id, 'messages'),
+    orderBy('createdAt', 'desc'),
+    limit(2),
+  ))
+  const latestRemaining = latestMessages.docs
+    .filter((messageDoc) => messageDoc.id !== message.id)
+    .map((messageDoc) => messageDoc.data())[0]
+  const batch = writeBatch(db)
+  batch.delete(messageRef)
+  batch.update(doc(db, 'chats', chat.id), {
+    lastMessagePreview: latestRemaining?.type === 'file'
+      ? `Shared a file: ${latestRemaining.fileName || 'attachment'}`.slice(0, 120)
+      : typeof latestRemaining?.text === 'string' ? latestRemaining.text.slice(0, 120) : '',
+    lastMessageAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  })
+  await batch.commit()
+
+  if (message.fileId) {
+    await removeFile(chat.id, message.fileId, user)
+  }
 }
 
 export async function sendFileMessage(chat: Chat, user: User, file: ChatFile) {

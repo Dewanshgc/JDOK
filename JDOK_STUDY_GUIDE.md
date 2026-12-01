@@ -175,8 +175,8 @@ of a `Chat`, `ChatMessage`, and `ChatFile`. It:
 - Subscribes to the current user's conversations and a selected conversation's
   messages using Firestore live listeners.
 - Sends text and file-message records to Firestore.
-- Calls the Worker API for chat creation, file upload, file download, and file
-  deletion.
+- Calls the Worker API for chat/group management, chat creation, file upload,
+  file download, and file deletion.
 - Gets a Firebase ID token from the signed-in user and sends it as a Bearer
   token when calling protected Worker routes.
 
@@ -191,10 +191,22 @@ The request paths currently handled are:
 | HTTP request | Purpose |
 |---|---|
 | `POST /chats` | Look up invitees and create a conversation. |
+| `PATCH /chats/{chatId}` | Let the group creator change the group name. |
+| `POST /chats/{chatId}/members` | Let the group creator add existing JDOK accounts. |
+| `DELETE /chats/{chatId}/members/{uid}` | Let the creator remove a member, or let a member leave. |
+| `DELETE /chats/{chatId}` | Let the group creator close the group for everyone. |
 | `POST /media/upload?chatId=...` | Check access and upload a file to Drive, then save its metadata. |
 | `GET /media/download?chatId=...&fileId=...` | Check access and stream a file back from Drive. |
 | `DELETE /media/delete?chatId=...&fileId=...` | Check access and remove a file and its metadata. |
 | `OPTIONS` | Answer the browser's CORS preflight check. |
+
+Group creator checks happen in the Worker, not only in the user interface.
+Members can view the member list, leave a conversation, and delete their own
+messages and edit their own text messages. The creator can rename a group,
+add/remove people, or delete access to the group for everyone. Group deletion
+hides the chat from all members but does not purge existing Drive files.
+`@mentions` are stored as member IDs and shown in the chat; they do not send
+push notifications when a person is offline.
 
 Important Worker helpers include:
 
@@ -304,6 +316,33 @@ invitation list and writes the initial membership record.
 
 The text message does not need to pass through the Worker. Firestore rules
 protect this direct browser write.
+
+### D.1 Manage a group and ping members
+
+1. Select the member count or details button in the chat header to open the
+   member list.
+2. The group creator can rename the group, search the existing JDOK user list,
+   add members, or remove a member. These changes go through the Worker, which
+   checks the caller's Firebase token and creator role before updating Firestore.
+3. Any member can leave. The Worker removes that user's ID from the membership
+   list. If the creator leaves, the next remaining member becomes creator.
+4. The creator can delete the group for everyone after confirming. This closes
+   access to the chat but does not delete already uploaded Drive files.
+5. To ping someone in the conversation, press `@`, choose a member, and send
+   the message. Firestore rules ensure mentioned IDs belong to that chat.
+   Mentions show a "You were pinged" marker for the intended recipient while
+   viewing the conversation; this beta does not send push notifications.
+
+Users may delete only their own message. For an attachment message, the record
+is removed first and the Worker then removes its Drive file and metadata. If
+Drive cleanup fails, the app reports the error because the file may need
+separate cleanup.
+
+Users may edit only their own text messages. An edit is marked in the chat and
+updates the conversation preview when the edited message is the latest one.
+If a conversation action reports that the API route is missing, deploy the
+latest Worker with the `Deploy JDOK` GitHub Actions workflow before retrying;
+the browser and Worker must use matching versions.
 
 ### E. Upload and share a file
 
@@ -461,6 +500,7 @@ storage.
 | Change theme colors or add a theme | `src/theme.css` | `src/App.tsx` |
 | Change global font, page background, or shared styles | `src/index.css` | `index.html` |
 | Change how a conversation or message is queried or written | `src/lib/chat.ts` | `firestore.rules`, `firestore.indexes.json` |
+| Change group membership, creator checks, or group deletion | `worker/src/index.ts` | `src/lib/chat.ts`, `firestore.rules` |
 | Change Firebase initialization or emulator connection | `src/lib/firebase.ts` | `.env.example`, `firebase.json` |
 | Change chat creation or server-side authorization | `worker/src/index.ts` | `worker/wrangler.jsonc`, Firestore IAM/rules |
 | Change accepted file types or maximum size | `src/App.tsx` and `worker/src/index.ts` | Firestore message constraints in `firestore.rules` |
