@@ -212,7 +212,7 @@
 }
 
 .new-chat-button:hover,
-.primary-button:hover {
+.primary-button:hover:not(:disabled) {
   transform: translateY(-1px);
   background: var(--green-dark);
 }
@@ -767,7 +767,7 @@
 }
 
 .primary-button:disabled {
-  cursor: wait;
+  cursor: not-allowed;
   opacity: .7;
 }
 

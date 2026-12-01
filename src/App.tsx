@@ -202,7 +202,7 @@ function AuthScreen({ theme, onThemeChange }: { theme: ThemeName; onThemeChange:
           <span className="eyebrow">{mode === 'create' ? 'CREATE YOUR ACCOUNT' : 'WELCOME BACK'}</span>
           <h2>{mode === 'create' ? 'Join JDOK.' : 'Pick up where<br />you left off.'}</h2>
           <p className="dialog-description">Use your JDOK account. Google Drive is managed centrally by the app and is not connected to your personal Drive.</p>
-          {!isFirebaseConfigured && <p className="form-error">Firebase settings are missing. Copy <code>.env.example</code> to <code>.env.local</code> and fill in the Firebase web app values.</p>}
+          {!isFirebaseConfigured && <p className="form-error">Firebase settings are missing from this deployment. Add the <code>VITE_FIREBASE_*</code> values under GitHub repository Settings → Secrets and variables → Actions → Variables, then redeploy. For local development, copy <code>.env.example</code> to <code>.env.local</code>.</p>}
           <form className="dialog-form" onSubmit={submit}>
             {mode === 'create' && <label>Your name
               <input value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we call you?" autoComplete="name" required />

@@ -129,11 +129,15 @@ To use GitHub Pages, open repository **Settings → Pages** and set **Build and 
 - `VITE_FIREBASE_MESSAGING_SENDER_ID`
 - `VITE_API_BASE_URL`
 
+GitHub Actions does not read your local `.env.local` file. If the hosted page says Firebase settings are missing, one or more of these repository variables is absent or empty; the Pages and Firebase deploy workflows now stop with an error instead of publishing a frontend with disabled sign-in.
+
 Add these repository secrets:
 
 - `FIREBASE_SERVICE_ACCOUNT`: the complete JSON key for a dedicated deployment service account with Firebase Admin permissions for Hosting and Firestore rules/indexes deployment.
 - `CLOUDFLARE_API_TOKEN`: a token scoped to the JDOK account with permission to deploy Workers.
 - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID used by Wrangler.
+
+If `Deploy JDOK` reports that Google auth received neither a workload identity provider nor credentials JSON, verify that the complete service-account JSON is stored under the exact secret name `FIREBASE_SERVICE_ACCOUNT`.
 
 The application build variables are embedded in public browser code; they identify the Firebase web app and are not private credentials. Never put a private key, OAuth client secret, or refresh token in a `VITE_` variable. Add `dewanshgc.github.io` to Firebase Authentication's **Authorized domains** and to the Worker `ALLOWED_ORIGINS` if it is not already present. Configure the Worker runtime secrets (Firebase server credential and Drive OAuth secrets) in Cloudflare separately; the GitHub workflow does not transfer or print them. Avoid committing `.env.local`, `worker/.dev.vars`, service-account JSON, or OAuth credentials.
 
