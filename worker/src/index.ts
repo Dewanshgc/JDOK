@@ -362,15 +362,17 @@ async function readLimitedBody(request: Request, maxBytes: number) {
 
 async function createChat(request: Request, env: Env, uid: string) {
   const bodyBytes = await readLimitedBody(request, 32 * 1024)
-  let body: { title?: unknown; memberEmails?: unknown }
+  let parsedBody: unknown
   try {
-    body = JSON.parse(new TextDecoder().decode(bodyBytes)) as typeof body
+    parsedBody = JSON.parse(new TextDecoder().decode(bodyBytes))
   } catch {
     throw new ApiError(400, 'The chat request is not valid JSON.')
   }
+  if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+    throw new ApiError(400, 'The chat request must be a JSON object.')
+  }
+  const body = parsedBody as { title?: unknown; memberEmails?: unknown }
 
-  const title = typeof body.title === 'string' ? body.title.trim() : ''
-  if (!title || title.length > 70) throw new ApiError(400, 'Chat name must be between 1 and 70 characters.')
   if (!Array.isArray(body.memberEmails)
     || body.memberEmails.some((email) => typeof email !== 'string' || email.length > 254)) {
     throw new ApiError(400, 'Invite members as a list of email addresses.')
@@ -379,6 +381,10 @@ async function createChat(request: Request, env: Env, uid: string) {
   const emails = [...new Set((body.memberEmails as string[]).map((email) => email.trim().toLowerCase()).filter(Boolean))]
   if (!emails.length) throw new ApiError(400, 'Invite at least one existing JDOK account.')
   if (emails.length > MAX_CHAT_MEMBERS - 1) throw new ApiError(400, `A chat can have up to ${MAX_CHAT_MEMBERS} members.`)
+  const requestedTitle = typeof body.title === 'string' ? body.title.trim() : ''
+  if (emails.length > 1 && (!requestedTitle || requestedTitle.length > 70)) {
+    throw new ApiError(400, 'Group name must be between 1 and 70 characters.')
+  }
 
   const queryResponse = await firestoreRequest(env, 'documents:runQuery', {
     method: 'POST',
@@ -403,9 +409,14 @@ async function createChat(request: Request, env: Env, uid: string) {
   const invitedEmails = queryResults
     .map((result) => result.document?.fields?.email?.stringValue)
     .filter((value): value is string => Boolean(value))
+  const invitedDisplayNames = queryResults
+    .map((result) => result.document?.fields?.displayName?.stringValue)
   const missingEmail = emails.find((email) => !invitedEmails.includes(email))
   if (missingEmail) throw new ApiError(404, `No JDOK account was found for ${missingEmail}.`)
   if (invitedUids.includes(uid)) throw new ApiError(400, 'You cannot invite your own account.')
+  const title = emails.length > 1
+    ? requestedTitle
+    : invitedDisplayNames[0]?.trim() || invitedEmails[0]?.split('@')[0] || 'JDOK member'
 
   const chatId = crypto.randomUUID().replace(/-/g, '')
   const now = new Date().toISOString()
@@ -423,7 +434,7 @@ async function createChat(request: Request, env: Env, uid: string) {
           adminUids: stringArrayField([]),
           groupPhotoFileId: { stringValue: '' },
           groupPhotoMimeType: { stringValue: '' },
-          isGroup: { booleanValue: invitedUids.length > 1 },
+          isGroup: { booleanValue: emails.length > 1 },
           createdAt: { timestampValue: now },
           updatedAt: { timestampValue: now },
           lastMessageAt: { timestampValue: now },
@@ -433,7 +444,7 @@ async function createChat(request: Request, env: Env, uid: string) {
     },
   )
   await firestoreJson<FirestoreDocument>(response, 'Chat creation')
-  return jsonResponse({ chatId, memberUids: [uid, ...invitedUids] }, 201, getCorsHeaders(request, env))
+  return jsonResponse({ chatId, title, memberUids: [uid, ...invitedUids] }, 201, getCorsHeaders(request, env))
 }
 
 async function readJsonBody<T>(request: Request): Promise<T> {
@@ -699,15 +710,36 @@ async function downloadUserPhoto(
   return serveDriveImage(fileId, fieldString(userDocument, 'photoMimeType'), env, corsHeaders)
 }
 
+async function updateGroupPhotoFields(
+  env: Env,
+  uid: string,
+  chatId: string,
+  fields: Record<string, unknown>,
+) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { document } = await requireGroupManager(chatId, uid, env)
+    const previousFileId = fieldString(document, 'groupPhotoFileId')
+    try {
+      await updateChatFields(chatId, document, env, {
+        ...fields,
+        updatedAt: { timestampValue: new Date().toISOString() },
+      })
+      return previousFileId
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409 || attempt === 2) throw error
+    }
+  }
+  throw new ApiError(409, 'This group changed at the same time. Refresh and try again.')
+}
+
 async function uploadGroupPhoto(request: Request, env: Env, uid: string, chatId: string, corsHeaders: Headers) {
-  const { document } = await requireGroupManager(chatId, uid, env)
-  const previousFileId = fieldString(document, 'groupPhotoFileId')
+  await requireGroupManager(chatId, uid, env)
   const image = await uploadPrivateImage(request, env, uid, 'group')
+  let previousFileId: string
   try {
-    await updateChatFields(chatId, document, env, {
+    previousFileId = await updateGroupPhotoFields(env, uid, chatId, {
       groupPhotoFileId: { stringValue: image.fileId },
       groupPhotoMimeType: { stringValue: image.mimeType },
-      updatedAt: { timestampValue: new Date().toISOString() },
     })
   } catch (error) {
     await cleanupFailedImageUpload(image.fileId, env)
@@ -718,12 +750,9 @@ async function uploadGroupPhoto(request: Request, env: Env, uid: string, chatId:
 }
 
 async function removeGroupPhoto(env: Env, uid: string, chatId: string, corsHeaders: Headers) {
-  const { document } = await requireGroupManager(chatId, uid, env)
-  const previousFileId = fieldString(document, 'groupPhotoFileId')
-  await updateChatFields(chatId, document, env, {
+  const previousFileId = await updateGroupPhotoFields(env, uid, chatId, {
     groupPhotoFileId: { stringValue: '' },
     groupPhotoMimeType: { stringValue: '' },
-    updatedAt: { timestampValue: new Date().toISOString() },
   })
   const cleanupWarning = await cleanupPreviousImage(previousFileId, '', env)
   return jsonResponse({ success: true, cleanupWarning }, 200, corsHeaders)

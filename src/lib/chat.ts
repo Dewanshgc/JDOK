@@ -200,14 +200,18 @@ async function chatApiRequest<T>(
   return result as T
 }
 
-export async function createChat(title: string, memberEmails: string[], user: User) {
-  const result = await chatApiRequest<{ chatId?: string; memberUids?: string[] }>(
+export async function createChat(title: string | undefined, memberEmails: string[], user: User) {
+  const result = await chatApiRequest<{ chatId?: string; title?: string; memberUids?: string[] }>(
     '/chats',
     user,
     { method: 'POST', body: JSON.stringify({ title, memberEmails }) },
   )
   if (!result.chatId) throw new Error('Chat creation did not return a chat ID.')
-  return { chatId: result.chatId, memberUids: result.memberUids ?? [user.uid] }
+  return {
+    chatId: result.chatId,
+    title: result.title ?? title,
+    memberUids: result.memberUids ?? [user.uid],
+  }
 }
 
 export async function renameChat(chatId: string, title: string, user: User) {

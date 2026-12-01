@@ -5,6 +5,7 @@ JDOK is a chat-only web app/PWA built with React, TypeScript, Vite, Firebase, an
 ## What this version does and does not do
 
 - Email/password accounts, one-to-one and group chats, text messages, and private attachments.
+- One-to-one chats use the other member's profile name automatically; only groups ask for a custom name.
 - Four selectable themes (Light, Dark, Warm, and Blue), saved in the current browser.
 - Group controls for viewing members, editable names/details and photos, admin roles, creator handoff, member management, @mentions, and group deletion.
 - Edit/delete your own text messages and update your own display name, profile details, and profile photo.

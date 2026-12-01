@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import {
   ArrowUpRight,
   CheckCheck,
@@ -352,6 +352,7 @@ function RemoteAvatar({
   initial,
   label,
   className,
+  onPhotoError,
 }: {
   kind: 'profile' | 'group'
   resourceId: string
@@ -360,6 +361,7 @@ function RemoteAvatar({
   initial: string
   label: string
   className: string
+  onPhotoError?: () => void
 }) {
   const [loadedPhoto, setLoadedPhoto] = useState<{ key: string; url: string; error: boolean } | null>(null)
   const photoKey = `${kind}:${resourceId}:${photoFileId ?? ''}`
@@ -377,22 +379,34 @@ function RemoteAvatar({
       objectUrl = URL.createObjectURL(blob)
       setLoadedPhoto({ key: photoKey, url: objectUrl, error: false })
     }).catch(() => {
-      if (active) setLoadedPhoto({ key: photoKey, url: '', error: true })
+      if (active) {
+        setLoadedPhoto({ key: photoKey, url: '', error: true })
+        onPhotoError?.()
+      }
     })
     return () => {
       active = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [kind, photoFileId, photoKey, resourceId, user])
+  }, [kind, onPhotoError, photoFileId, photoKey, resourceId, user])
 
   return (
     <span
       className={`avatar ${className}`}
       role="img"
-      aria-label={label}
+      aria-label={photo?.error ? `${label} could not be loaded` : label}
       title={photo?.error ? `${label} photo could not be loaded` : label}
     >
-      {photo?.url ? <img src={photo.url} alt="" /> : initial}
+      {photo?.url ? (
+        <img
+          src={photo.url}
+          alt=""
+          onError={() => {
+            setLoadedPhoto({ key: photoKey, url: '', error: true })
+            onPhotoError?.()
+          }}
+        />
+      ) : initial}
     </span>
   )
 }
@@ -455,6 +469,9 @@ function App() {
   const documentInputRef = useRef<HTMLInputElement>(null)
   const profilePhotoInputRef = useRef<HTMLInputElement>(null)
   const groupPhotoInputRef = useRef<HTMLInputElement>(null)
+  const handleGroupPhotoLoadError = useCallback(() => {
+    setChatError('The group photo could not be loaded. Try uploading it again.')
+  }, [])
 
   function selectChat(chatId: string) {
     if (activeChatIdRef.current !== chatId) {
@@ -568,6 +585,7 @@ function App() {
     if (!user) return
     setChatError('')
     setDirectoryError('')
+    setChatTitle('')
     setSelectedUserIds([])
     setUserSearch('')
     setAvailableUsers([])
@@ -715,16 +733,16 @@ function App() {
   }
 
   function toggleSelectedUser(uid: string) {
-    if (selectedUserIds.includes(uid)) {
-      setSelectedUserIds((current) => current.filter((selectedUid) => selectedUid !== uid))
-      return
-    }
-    if (selectedUserIds.length >= 29) {
+    const nextSelected = selectedUserIds.includes(uid)
+      ? selectedUserIds.filter((selectedUid) => selectedUid !== uid)
+      : [...selectedUserIds, uid]
+    if (nextSelected.length > 29) {
       setDirectoryError('A conversation can include up to 29 invited people.')
       return
     }
     setDirectoryError('')
-    setSelectedUserIds((current) => [...current, uid])
+    if (nextSelected.length <= 1) setChatTitle('')
+    setSelectedUserIds(nextSelected)
   }
 
   async function openChatDetails() {
@@ -970,23 +988,31 @@ function App() {
       setChatError('Sign in to create a conversation.')
       return
     }
-    const emails = availableUsers
-      .filter((directoryUser) => selectedUserIds.includes(directoryUser.uid))
-      .map((directoryUser) => directoryUser.email)
-    if (!emails.length) {
+    const selectedUsers = availableUsers.filter((directoryUser) => selectedUserIds.includes(directoryUser.uid))
+    if (!selectedUsers.length) {
       setChatError('Select at least one person to invite.')
       return
     }
+    const isGroup = selectedUsers.length > 1
+    const emails = selectedUsers.map((directoryUser) => directoryUser.email)
+    if (isGroup && !chatTitle.trim()) {
+      setChatError('Enter a name for this group.')
+      return
+    }
+    const directChatTitle = selectedUsers[0].displayName.trim()
+      || selectedUsers[0].email.split('@')[0]
+      || 'JDOK member'
+    const title = isGroup ? chatTitle.trim() : directChatTitle
     setBusy(true)
     try {
-      const result = await createChat(chatTitle.trim(), emails, user)
+      const result = await createChat(title, emails, user)
       const newChatId = result.chatId
       const nextChat: Chat = {
         id: newChatId,
-        title: chatTitle.trim(),
+        title: result.title || title,
         createdBy: user.uid,
         memberUids: result.memberUids,
-        isGroup: emails.length > 1,
+        isGroup,
       }
       pendingChatIdRef.current = newChatId
       setPendingChat(nextChat)
@@ -1378,13 +1404,19 @@ function App() {
             <div className="dialog-icon"><UsersRound size={19} /></div>
             <span className="eyebrow">NEW CONVERSATION</span>
             <h2 id="room-title">Make a little<br />space to talk.</h2>
-            <p className="dialog-description">Search for existing JDOK accounts and select the people to invite.</p>
+            <p className="dialog-description">Choose one person to start a direct chat, or select multiple people to create a named group.</p>
             <form className="dialog-form" onSubmit={startChat}>
-              <label>Conversation name<input value={chatTitle} onChange={(event) => setChatTitle(event.target.value)} placeholder="Weekend plans" required maxLength={70} /></label>
+              {selectedUserIds.length > 1 && (
+                <label htmlFor="group-chat-name">Group name
+                  <input id="group-chat-name" value={chatTitle} onChange={(event) => setChatTitle(event.target.value)} placeholder="Weekend plans" required maxLength={70} />
+                </label>
+              )}
               <label>Find people<input value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search by name or email" autoComplete="off" /></label>
               <div className="directory-summary" aria-live="polite">
                 {selectedUserIds.length
-                  ? `${selectedUserIds.length} person${selectedUserIds.length === 1 ? '' : 's'} selected`
+                  ? selectedUserIds.length === 1
+                    ? `${availableUsers.find((directoryUser) => directoryUser.uid === selectedUserIds[0])?.displayName || 'One person'} selected — this will start a direct chat.`
+                    : `${selectedUserIds.length} people selected for a group`
                   : 'Select at least one person to invite'}
               </div>
               <div className="user-picker" aria-label="Available JDOK users">
@@ -1417,7 +1449,9 @@ function App() {
                       : <p className="directory-empty">{availableUsers.length ? 'No users match that search.' : 'No other JDOK users are available yet.'}</p>}
               </div>
               {chatError && <p className="form-error" role="alert">{chatError}</p>}
-              <button className="primary-button dialog-submit" type="submit" disabled={busy || loadingUsers || selectedUserIds.length === 0}>{busy ? 'Creating…' : 'Create conversation'} <ArrowUpRight size={16} /></button>
+              <button className="primary-button dialog-submit" type="submit" disabled={busy || loadingUsers || selectedUserIds.length === 0 || (selectedUserIds.length > 1 && !chatTitle.trim())}>
+                {busy ? 'Starting…' : selectedUserIds.length > 1 ? 'Create group' : 'Start chat'} <ArrowUpRight size={16} />
+              </button>
             </form>
             <p className="dialog-footnote"><ShieldAlert size={14} /> This beta does not provide end-to-end encryption.</p>
           </section>
@@ -1505,11 +1539,12 @@ function App() {
                     initial={initials(activeChat.title)}
                     label={`${activeChat.title} group photo`}
                     className="group-photo-preview"
+                    onPhotoError={handleGroupPhotoLoadError}
                   />
                   {isGroupAdmin && (
                     <div className="group-photo-actions">
                       <button className="secondary-button" type="button" onClick={() => groupPhotoInputRef.current?.click()} disabled={savingGroup}>
-                        <Camera size={15} /> Change group photo
+                        <Camera size={15} /> {savingGroup ? 'Saving group photo…' : activeChat.photoFileId ? 'Change group photo' : 'Set group photo'}
                       </button>
                       {activeChat.photoFileId && <button className="text-button" type="button" onClick={clearGroupPhoto} disabled={savingGroup}>Remove photo</button>}
                     </div>
