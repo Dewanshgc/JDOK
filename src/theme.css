@@ -1,0 +1,499 @@
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --ink: #242820;
+  --muted: #8c9088;
+  --soft: #f7f8f4;
+  --line: #eceee8;
+  --green: #567b4a;
+  --green-dark: #365736;
+  --lime: #d7ed9f;
+  --paper: #fff;
+  --theme-surface: #fff;
+  --theme-surface-soft: #fbfcf9;
+  --theme-canvas: #f7f8f4;
+  --theme-input: #fcfdfa;
+  --theme-border: #eceee8;
+  --theme-accent-soft: #eff4e9;
+  --theme-own-message: #eef4e6;
+  --theme-peer-message: #fff;
+  --theme-dot: #e9ede4;
+  --theme-shadow: rgb(52 61 39 / 6%);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #edf1f5;
+  --muted: #a9b5c2;
+  --soft: #11151b;
+  --line: #35404c;
+  --green: #83b99c;
+  --green-dark: #5f987d;
+  --lime: #cfe5a9;
+  --paper: #1b222b;
+  --theme-surface: #1b222b;
+  --theme-surface-soft: #232c37;
+  --theme-canvas: #141a22;
+  --theme-input: #252f3a;
+  --theme-border: #35404c;
+  --theme-accent-soft: #293a34;
+  --theme-own-message: #254136;
+  --theme-peer-message: #222b35;
+  --theme-dot: #29323d;
+  --theme-shadow: rgb(0 0 0 / 24%);
+}
+
+:root[data-theme='warm'] {
+  color-scheme: light;
+  --ink: #44352c;
+  --muted: #927764;
+  --soft: #fbf3e8;
+  --line: #ead9c8;
+  --green: #b66b46;
+  --green-dark: #925137;
+  --lime: #f3d9b8;
+  --paper: #fffaf3;
+  --theme-surface: #fffaf3;
+  --theme-surface-soft: #f8efe4;
+  --theme-canvas: #fbf3e8;
+  --theme-input: #fffdf9;
+  --theme-border: #ead9c8;
+  --theme-accent-soft: #f6e8d9;
+  --theme-own-message: #f7e5d4;
+  --theme-peer-message: #fffaf3;
+  --theme-dot: #eddfd0;
+  --theme-shadow: rgb(86 53 34 / 8%);
+}
+
+:root[data-theme='blue'] {
+  color-scheme: light;
+  --ink: #25364b;
+  --muted: #71849a;
+  --soft: #eef5fc;
+  --line: #d9e5f1;
+  --green: #4775ad;
+  --green-dark: #315a8c;
+  --lime: #c8dcf4;
+  --paper: #fff;
+  --theme-surface: #fff;
+  --theme-surface-soft: #f3f8fd;
+  --theme-canvas: #eef5fc;
+  --theme-input: #f6f9fd;
+  --theme-border: #d9e5f1;
+  --theme-accent-soft: #e3eef9;
+  --theme-own-message: #dceafa;
+  --theme-peer-message: #fff;
+  --theme-dot: #dce7f2;
+  --theme-shadow: rgb(37 67 101 / 8%);
+}
+
+:root[data-theme] {
+  color: var(--ink);
+  background: var(--soft);
+}
+
+body,
+.loading-screen {
+  color: var(--ink);
+  background: var(--soft);
+}
+
+.app-shell,
+.chat-area,
+.messages-scroll {
+  background-color: var(--theme-canvas);
+}
+
+.app-shell {
+  box-shadow: 0 0 80px var(--theme-shadow);
+}
+
+.sidebar,
+.topbar,
+.chat-header,
+.profile-card,
+.dialog-card,
+.composer,
+.user-picker,
+.message-bubble {
+  border-color: var(--theme-border);
+  background-color: var(--theme-surface);
+}
+
+.sidebar {
+  border-right-color: var(--theme-border);
+}
+
+.profile-card,
+.search-box,
+.dialog-form label input,
+.message-entry > input,
+.theme-trigger {
+  border-color: var(--theme-border);
+  background-color: var(--theme-surface-soft);
+  color: var(--ink);
+}
+
+.topbar {
+  background: var(--theme-surface);
+}
+
+.messages-scroll {
+  background-image: radial-gradient(var(--theme-dot) 0.6px, transparent .6px);
+}
+
+.conversation-item:hover,
+.conversation-item.selected,
+.user-option:hover,
+.user-option-selected,
+.filter-tab.active,
+.secure-pill.secure-online,
+.empty-icon,
+.empty-lock,
+.composer-tool,
+.composer-tool:hover:not(:disabled),
+.dialog-icon,
+.encryption-setting,
+.encryption-setting-icon,
+.file-attachment-icon {
+  background: var(--theme-accent-soft);
+}
+
+.filter-tab.active,
+.text-button,
+.privacy-note,
+.privacy-note > span,
+.secure-pill.secure-online,
+.welcome-view h2 em,
+.chat-header-actions .call-action,
+.composer-tool,
+.composer-tool:hover:not(:disabled),
+.composer-encryption,
+.dialog-icon,
+.dialog-footnote svg,
+.encryption-setting-icon,
+.encryption-setting > svg,
+.file-attachment-icon {
+  color: var(--green);
+}
+
+.filter-tab,
+.eyebrow,
+.conversation-title-row time,
+.empty-list p,
+.breadcrumb,
+.welcome-eyebrow,
+.welcome-copy,
+.welcome-trust,
+.welcome-footer,
+.date-divider,
+.encryption-caption,
+.message-author,
+.message-time,
+.upload-status,
+.composer-note,
+.directory-summary,
+.directory-empty,
+.dialog-footnote,
+.label-optional,
+.encryption-setting small,
+.file-attachment-copy small,
+.attachment-loading {
+  color: var(--muted);
+}
+
+.sidebar-footer,
+.topbar,
+.chat-header,
+.date-divider::before,
+.date-divider::after,
+.secure-pill,
+.conversation-empty .empty-lock,
+.dialog-card,
+.user-picker,
+.encryption-setting {
+  border-color: var(--theme-border);
+}
+
+.filter-tab,
+.conversation-title-row strong,
+.empty-list strong,
+.breadcrumb-home,
+.secure-pill,
+.welcome-view h2,
+.chat-heading h2,
+.conversation-empty h3,
+.message-bubble p,
+.dialog-form label,
+.dialog-form label input,
+.directory-summary,
+.encryption-setting strong,
+.file-attachment-copy strong {
+  color: var(--ink);
+}
+
+.sidebar-footer {
+  border-top-color: var(--theme-border);
+}
+
+.filter-tab:hover,
+.icon-button:hover,
+.user-option:hover,
+.user-option-selected {
+  color: var(--ink);
+}
+
+.conversation-item:hover,
+.conversation-item.selected {
+  background-color: var(--theme-accent-soft);
+}
+
+.filter-tab.active,
+.secure-pill.secure-online,
+.empty-icon,
+.empty-lock,
+.composer-tool,
+.composer-tool:hover:not(:disabled),
+.dialog-icon,
+.encryption-setting,
+.encryption-setting-icon,
+.file-attachment-icon {
+  border-color: var(--theme-border);
+}
+
+.sidebar,
+.chat-area,
+.topbar,
+.chat-header,
+.conversation-item.selected,
+.secure-pill,
+.secure-pill.secure-online,
+.filter-tab.active,
+.composer-tool,
+.dialog-card,
+.user-picker,
+.dialog-form label input,
+.encryption-setting,
+.auth-form-side,
+.auth-page {
+  background-color: var(--theme-surface);
+}
+
+.profile-card,
+.search-box,
+.message-entry > input,
+.message-entry > input:focus,
+.dialog-form label input,
+.user-picker,
+.encryption-setting {
+  background-color: var(--theme-input);
+}
+
+.message-bubble,
+.message-own .message-bubble {
+  color: var(--ink);
+}
+
+.message-own .message-bubble {
+  background-color: var(--theme-own-message);
+}
+
+.modal-backdrop {
+  background: rgb(0 0 0 / 42%);
+}
+
+.conversation-item.selected,
+.filter-tab.active,
+.secure-pill.secure-online,
+.empty-icon,
+.empty-lock,
+.composer-tool,
+.composer-tool:hover:not(:disabled),
+.dialog-icon,
+.encryption-setting-icon,
+.file-attachment-icon {
+  background-color: var(--theme-accent-soft);
+}
+
+.conversation-item.selected {
+  color: var(--ink);
+}
+
+.chat-heading h2,
+.sidebar-heading h1,
+.profile-copy strong,
+.conversation-title-row strong,
+.message-bubble p,
+.dialog-card h2,
+.dialog-form label,
+.user-option-copy strong,
+.auth-promise h1,
+.auth-card h2 {
+  color: var(--ink);
+}
+
+.profile-copy > span,
+.conversation-preview,
+.breadcrumb,
+.chat-heading span,
+.message-author,
+.message-time,
+.composer-note,
+.dialog-description,
+.user-option-copy small,
+.auth-promise p,
+.auth-switch {
+  color: var(--muted);
+}
+
+.message-bubble {
+  background: var(--theme-peer-message);
+}
+
+.message-own .message-bubble {
+  border-color: var(--theme-border);
+  background: var(--theme-own-message);
+}
+
+.search-box input,
+.dialog-form label input {
+  color: var(--ink);
+}
+
+.search-box input::placeholder,
+.dialog-form label input::placeholder,
+.message-entry > input::placeholder {
+  color: var(--muted);
+}
+
+.composer-tool,
+.chat-header-actions .call-action {
+  color: var(--green);
+  background: var(--theme-accent-soft);
+}
+
+.user-option {
+  border-bottom-color: var(--theme-border);
+  color: var(--ink);
+}
+
+.user-option-avatar,
+.user-option-check {
+  border-color: var(--theme-border);
+  color: var(--green);
+  background: var(--theme-accent-soft);
+}
+
+.user-option-selected .user-option-check {
+  border-color: var(--green);
+  color: var(--theme-surface);
+  background: var(--green);
+}
+
+.auth-page,
+.auth-form-side {
+  background: var(--theme-surface);
+}
+
+.auth-brand-side {
+  background: var(--theme-surface-soft);
+}
+
+.auth-brand-side::before,
+.auth-brand-side::after {
+  border-color: var(--theme-border);
+}
+
+.auth-promise h1 em,
+.auth-switch button {
+  color: var(--green);
+}
+
+.auth-card .form-error code {
+  color: var(--ink);
+  background: var(--theme-accent-soft);
+}
+
+.theme-picker {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.theme-trigger {
+  border: 1px solid var(--theme-border);
+}
+
+.theme-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 154px;
+  padding: 5px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-surface);
+  box-shadow: 0 12px 30px var(--theme-shadow);
+}
+
+.theme-option {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  text-align: left;
+}
+
+.theme-option:hover,
+.theme-option[aria-checked='true'] {
+  background: var(--theme-accent-soft);
+}
+
+.theme-option > svg {
+  margin-left: auto;
+  color: var(--green);
+}
+
+.theme-swatch {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: 50%;
+}
+
+.theme-swatch-light {
+  background: linear-gradient(135deg, #fff 50%, #e8eee1 50%);
+}
+
+.theme-swatch-dark {
+  background: linear-gradient(135deg, #141a22 50%, #83b99c 50%);
+}
+
+.theme-swatch-warm {
+  background: linear-gradient(135deg, #fffaf3 50%, #b66b46 50%);
+}
+
+.theme-swatch-blue {
+  background: linear-gradient(135deg, #fff 50%, #4775ad 50%);
+}
+
+.auth-brand-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+:root[data-theme] button:focus-visible,
+:root[data-theme] input:focus-visible {
+  outline-color: var(--green);
+}

@@ -10,6 +10,7 @@ import {
   LogOut,
   MessageCircle,
   MoreHorizontal,
+  Palette,
   Phone,
   Plus,
   Search,
@@ -50,6 +51,16 @@ import {
 } from './lib/chat'
 import { auth, isFirebaseConfigured, requireFirebase } from './lib/firebase'
 import './App.css'
+import './theme.css'
+
+const THEME_OPTIONS = [
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'warm', label: 'Warm' },
+  { value: 'blue', label: 'Blue' },
+] as const
+
+type ThemeName = typeof THEME_OPTIONS[number]['value']
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const ALLOWED_FILE_TYPES = new Set([
@@ -83,7 +94,57 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
 }
 
-function AuthScreen() {
+function isThemeName(value: string | null): value is ThemeName {
+  return value !== null && THEME_OPTIONS.some((option) => option.value === value)
+}
+
+function getSavedTheme(): ThemeName {
+  const savedTheme = window.localStorage.getItem('jdok-theme')
+  return isThemeName(savedTheme) ? savedTheme : 'light'
+}
+
+function ThemePicker({ theme, onChange }: { theme: ThemeName; onChange: (theme: ThemeName) => void }) {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <div className="theme-picker">
+      <button
+        className="theme-trigger icon-button"
+        type="button"
+        aria-label={`Change theme, current theme ${theme}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Change theme"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <Palette size={17} />
+      </button>
+      {open && (
+        <div className="theme-menu" role="menu" aria-label="Choose a theme">
+          {THEME_OPTIONS.map((option) => (
+            <button
+              className="theme-option"
+              type="button"
+              role="menuitemradio"
+              aria-checked={theme === option.value}
+              key={option.value}
+              onClick={() => {
+                onChange(option.value)
+                setOpen(false)
+              }}
+            >
+              <span className={`theme-swatch theme-swatch-${option.value}`} />
+              <span>{option.label}</span>
+              {theme === option.value && <Check size={15} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function AuthScreen({ theme, onThemeChange }: { theme: ThemeName; onThemeChange: (theme: ThemeName) => void }) {
   const [mode, setMode] = useState<'sign-in' | 'create'>('sign-in')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -121,10 +182,13 @@ function AuthScreen() {
   return (
     <main className="auth-page">
       <section className="auth-brand-side">
-        <a className="brand auth-brand" href="/" aria-label="JDOK home">
-          <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
-          <span>jdok<span className="brand-period">.</span></span>
-        </a>
+        <div className="auth-brand-row">
+          <a className="brand auth-brand" href="/" aria-label="JDOK home">
+            <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
+            <span>jdok<span className="brand-period">.</span></span>
+          </a>
+          <ThemePicker theme={theme} onChange={onThemeChange} />
+        </div>
         <div className="auth-promise">
           <span className="welcome-eyebrow"><span /> JUST THE PEOPLE YOU WANT</span>
           <h1>Good conversations.<br /><em>Nothing extra.</em></h1>
@@ -212,6 +276,7 @@ function AttachmentPreview({
 }
 
 function App() {
+  const [theme, setTheme] = useState<ThemeName>(getSavedTheme)
   const [user, setUser] = useState<User | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [chats, setChats] = useState<Chat[]>([])
@@ -241,6 +306,11 @@ function App() {
   const imageInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const documentInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem('jdok-theme', theme)
+  }, [theme])
 
   useEffect(() => {
     if (!auth) {
@@ -457,14 +527,14 @@ function App() {
   }
 
   if (!isFirebaseConfigured) {
-    return <AuthScreen />
+    return <AuthScreen theme={theme} onThemeChange={setTheme} />
   }
 
   if (authLoading) {
     return <main className="loading-screen"><span className="brand-mark"><MessageCircle size={21} /></span><p>Opening JDOK…</p></main>
   }
 
-  if (!user) return <AuthScreen />
+  if (!user) return <AuthScreen theme={theme} onThemeChange={setTheme} />
 
   return (
     <main className="app-shell">
@@ -474,6 +544,7 @@ function App() {
             <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
             <span>jdok<span className="brand-period">.</span></span>
           </a>
+          <ThemePicker theme={theme} onChange={setTheme} />
           <button className="icon-button subtle-button" type="button" aria-label="About JDOK" title="About JDOK" onClick={() => setShowAbout(true)}><MoreHorizontal size={20} /></button>
         </div>
 

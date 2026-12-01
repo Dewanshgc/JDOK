@@ -17,6 +17,8 @@ JDOK is an installable website for signing in, creating conversations,
 sending text, and sharing supported files with other JDOK accounts.
 
 - The **browser app** displays the screens and responds to clicks and typing.
+- A **theme picker** lets each user choose Light, Dark, Warm, or Blue; the
+  choice is saved in that browser.
 - **Firebase Authentication** checks who signed in.
 - **Cloud Firestore** stores accounts, conversations, message text, and file
   descriptions, and tells open browsers when data changes.
@@ -72,6 +74,7 @@ Not implemented or not guaranteed:
 | Firebase Hosting | Serves the built website files to visitors. | The public front door for the app. | Hosts the static frontend at the Firebase web address. |
 | PWA tooling / Workbox | Produces the web-app manifest and service worker during the build. | The packaging that lets a website be installed and can cache app assets. | Provides an installable app-like experience without a separate app store build. |
 | Lucide React | Supplies the interface icons. | A consistent set of small illustrations. | Keeps buttons and interface symbols visually consistent. |
+| CSS custom properties | Hold shared colors used by interface components. | A central paint palette the whole app can switch at once. | Lets users change between Light, Dark, Warm, and Blue themes. |
 
 ### Why the Worker is used instead of putting everything in the browser
 
@@ -147,9 +150,11 @@ This is the main interface and application coordinator. It:
 - Calls helper functions in `src/lib/chat.ts` when a user creates a
   conversation, sends a message, uploads a file, or downloads an attachment.
 - Shows errors returned by Firebase or the Worker.
+- Provides a theme picker and saves the selected theme in browser storage.
 
 The screen's visual styles are primarily in `src/App.css`; shared page styles
-are in `src/index.css`.
+are in `src/index.css`. `src/theme.css` defines the color tokens and theme
+overrides for Light, Dark, Warm, and Blue modes.
 
 ### 4. `src/lib/firebase.ts` - connect the browser to Firebase
 
@@ -453,6 +458,7 @@ storage.
 | Desired change | Start here | Also review |
 |---|---|---|
 | Change layout, button labels, or screen behavior | `src/App.tsx` | `src/App.css` |
+| Change theme colors or add a theme | `src/theme.css` | `src/App.tsx` |
 | Change global font, page background, or shared styles | `src/index.css` | `index.html` |
 | Change how a conversation or message is queried or written | `src/lib/chat.ts` | `firestore.rules`, `firestore.indexes.json` |
 | Change Firebase initialization or emulator connection | `src/lib/firebase.ts` | `.env.example`, `firebase.json` |

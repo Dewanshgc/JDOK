@@ -5,6 +5,7 @@ JDOK is a chat-only web app/PWA built with React, TypeScript, Vite, Firebase, an
 ## What this version does and does not do
 
 - Email/password accounts, one-to-one and group chats, text messages, and private attachments.
+- Four selectable themes (Light, Dark, Warm, and Blue), saved in the current browser.
 - JPEG, PNG, WebP, GIF, MP4, WebM, PDF, TXT, DOCX, and XLSX uploads up to 20 MB per file.
 - The Worker checks Firebase sign-in and chat membership before it uses the central Drive account. Drive credentials are never sent to the browser and Drive files are not made public.
 - **This release is not end-to-end encrypted (E2EE).** Firebase/Drive encryption at rest does not mean only chat participants can read message contents. Use test data until a maintained E2EE design is implemented and independently reviewed.
@@ -115,10 +116,31 @@ cd worker
 npx wrangler deploy
 ```
 
-### GitHub Actions
+### GitHub Actions and public access
 
-- **CI:** `.github/workflows/ci.yml` checks the frontend and Worker builds on pushes and pull requests.
-- **Deploy:** `.github/workflows/deploy.yml` runs only on manual dispatch. Set GitHub repository **variables** for `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, and `VITE_API_BASE_URL`. Set **secrets** for `FIREBASE_SERVICE_ACCOUNT` (deploys Hosting/rules only), `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`. Configure Worker runtime secrets in Cloudflare; the workflow never transfers them.
+GitHub is the source repository and automation runner; **Firebase Hosting** serves the website and the **Cloudflare Worker** serves its API. GitHub Pages alone cannot run JDOK's Worker or provide its Firebase/Drive backend.
+
+- **CI:** `.github/workflows/ci.yml` runs linting, frontend and Worker builds, and a production-output smoke check on pull requests and pushes to `master`.
+- **Deploy:** `.github/workflows/deploy.yml` deploys Firebase Hosting, Firestore rules/indexes, and the Worker automatically on pushes to `master`. It can also be started manually from the GitHub Actions tab.
+
+Before enabling automatic deployment, open the repository's **Settings → Secrets and variables → Actions** and add these repository variables:
+
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_APP_ID`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_API_BASE_URL`
+
+Add these repository secrets:
+
+- `FIREBASE_SERVICE_ACCOUNT`: the complete JSON key for a dedicated deployment service account with Firebase Admin permissions for Hosting and Firestore rules/indexes deployment.
+- `CLOUDFLARE_API_TOKEN`: a token scoped to the JDOK account with permission to deploy Workers.
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID used by Wrangler.
+
+The application build variables are embedded in public browser code; they identify the Firebase web app and are not private credentials. Never put a private key, OAuth client secret, or refresh token in a `VITE_` variable. Configure the Worker runtime secrets (Firebase server credential and Drive OAuth secrets) in Cloudflare separately; the GitHub workflow does not transfer or print them. Avoid committing `.env.local`, `worker/.dev.vars`, service-account JSON, or OAuth credentials.
+
+The Firebase Hosting URL is already publicly reachable. To let others use it, keep Email/Password sign-in enabled and share the Hosting URL. Users must create JDOK accounts before they can be invited. The user picker intentionally shows signed-in users the basic profile name and email directory. JDOK is still a beta: it is not end-to-end encrypted and does not provide audio/video calls. Review the “Before inviting real users” checklist before sharing sensitive data or inviting a broad audience.
 
 The Firebase production dependency audit is clean and the Worker dependency audit is clean. The full frontend audit still reports four moderate findings in the `vite-plugin-pwa`/Workbox build-time dependency chain; npm's suggested plugin downgrade is incompatible with this Vite 8 setup, so recheck for an upstream fix before public release.
 
