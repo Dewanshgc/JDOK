@@ -149,6 +149,20 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
 }
 
+function authErrorText(error: unknown) {
+  if (!(error instanceof Error)) return 'Something went wrong. Please try again.'
+  const code = error.message.match(/auth\/([a-z-]+)/)?.[1]
+  const messages: Record<string, string> = {
+    'invalid-credential': 'The email or password is incorrect.',
+    'invalid-email': 'Enter a valid email address.',
+    'email-already-in-use': 'An account already exists with this email.',
+    'weak-password': 'Use a password with at least 8 characters.',
+    'too-many-requests': 'Too many attempts. Wait a moment and try again.',
+    'network-request-failed': 'The network could not reach Firebase. Check your connection.',
+  }
+  return code && messages[code] ? messages[code] : errorText(error)
+}
+
 function isThemeName(value: string | null): value is ThemeName {
   return value !== null && THEME_OPTIONS.some((option) => option.value === value)
 }
@@ -228,7 +242,7 @@ function AuthScreen({ theme, onThemeChange }: { theme: ThemeName; onThemeChange:
         await signInWithEmailAndPassword(auth, email.trim(), password)
       }
     } catch (submitError) {
-      setError(errorText(submitError))
+      setError(authErrorText(submitError))
     } finally {
       setBusy(false)
     }
@@ -595,6 +609,7 @@ function App() {
     try {
       await updateProfile(user, { displayName })
       await updateUserProfile({ displayName, about }, user)
+      setUserProfile((current) => ({ ...current, displayName, about }))
       setProfileNotice('Profile details saved.')
     } catch (error) {
       setProfileError(errorText(error))
@@ -743,13 +758,21 @@ function App() {
 
   async function saveGroupDetails() {
     if (!activeChat || !user || !groupNameDraft.trim() || savingGroup) return
+    const title = groupNameDraft.trim()
+    const description = groupDescriptionDraft.trim()
     setSavingGroup(true)
     setChatError('')
     try {
       await updateChatDetails(activeChat.id, {
-        title: groupNameDraft.trim(),
-        description: groupDescriptionDraft.trim(),
+        title,
+        description,
       }, user)
+      setChats((current) => current.map((chat) => chat.id === activeChat.id
+        ? { ...chat, title, description }
+        : chat))
+      setPendingChat((current) => current?.id === activeChat.id
+        ? { ...current, title, description }
+        : current)
     } catch (error) {
       setChatError(errorText(error))
     } finally {
@@ -766,6 +789,12 @@ function App() {
     setChatError('')
     try {
       const memberUids = await addChatMembers(activeChat.id, emails, user)
+      setChats((current) => current.map((chat) => chat.id === activeChat.id
+        ? { ...chat, memberUids, isGroup: memberUids.length > 2 }
+        : chat))
+      setPendingChat((current) => current?.id === activeChat.id
+        ? { ...current, memberUids, isGroup: memberUids.length > 2 }
+        : current)
       setChatMembers(await listChatMembers(memberUids))
       setSelectedAddMemberIds([])
       setMemberSearch('')
@@ -783,6 +812,12 @@ function App() {
     setChatError('')
     try {
       await removeChatMember(activeChat.id, member.uid, user)
+      setChats((current) => current.map((chat) => chat.id === activeChat.id
+        ? { ...chat, memberUids: chat.memberUids.filter((uid) => uid !== member.uid) }
+        : chat))
+      setPendingChat((current) => current?.id === activeChat.id
+        ? { ...current, memberUids: current.memberUids.filter((uid) => uid !== member.uid) }
+        : current)
       setChatMembers((current) => current.filter((chatMember) => chatMember.uid !== member.uid))
     } catch (error) {
       setChatError(errorText(error))
@@ -799,6 +834,22 @@ function App() {
     setChatError('')
     try {
       await setChatMemberAdmin(activeChat.id, member.uid, admin, user)
+      setChats((current) => current.map((chat) => chat.id === activeChat.id
+        ? {
+            ...chat,
+            adminUids: admin
+              ? [...new Set([...(chat.adminUids ?? []), member.uid])]
+              : (chat.adminUids ?? []).filter((uid) => uid !== member.uid),
+          }
+        : chat))
+      setPendingChat((current) => current?.id === activeChat.id
+        ? {
+            ...current,
+            adminUids: admin
+              ? [...new Set([...(current.adminUids ?? []), member.uid])]
+              : (current.adminUids ?? []).filter((uid) => uid !== member.uid),
+          }
+        : current)
     } catch (error) {
       setChatError(errorText(error))
     } finally {
@@ -813,6 +864,20 @@ function App() {
     setChatError('')
     try {
       await transferGroupCreator(activeChat.id, member.uid, user)
+      setChats((current) => current.map((chat) => chat.id === activeChat.id
+        ? {
+            ...chat,
+            createdBy: member.uid,
+            adminUids: [...new Set([...(chat.adminUids ?? []), user.uid].filter((uid) => uid !== member.uid))],
+          }
+        : chat))
+      setPendingChat((current) => current?.id === activeChat.id
+        ? {
+            ...current,
+            createdBy: member.uid,
+            adminUids: [...new Set([...(current.adminUids ?? []), user.uid].filter((uid) => uid !== member.uid))],
+          }
+        : current)
     } catch (error) {
       setChatError(errorText(error))
     } finally {
@@ -876,6 +941,7 @@ function App() {
 
   async function toggleMentionPicker() {
     if (!activeChat || !user) return
+    setShowEmojiPicker(false)
     if (!showMentionPicker) {
       try {
         setChatMembers(await listChatMembers(activeChat.memberUids))
@@ -988,6 +1054,7 @@ function App() {
     setEditingMessageId(message.id)
     setMentionedUids([])
     setShowMentionPicker(false)
+    setShowEmojiPicker(false)
   }
 
   function cancelMessageEdit() {
@@ -1212,7 +1279,6 @@ function App() {
                   aria-label="Ping a group member"
                   title="Ping a group member with an @mention"
                   onClick={toggleMentionPicker}
-                  disabled={chatMembers.length <= 1}
                 >@</button>}
                 <button
                   className={`composer-insert-button ${showEmojiPicker ? 'composer-insert-button-active' : ''}`}
@@ -1221,7 +1287,10 @@ function App() {
                   aria-expanded={showEmojiPicker}
                   aria-controls="message-emoji-picker"
                   title="Choose an emoji"
-                  onClick={() => setShowEmojiPicker((current) => !current)}
+                  onClick={() => {
+                    setShowMentionPicker(false)
+                    setShowEmojiPicker((current) => !current)
+                  }}
                   disabled={uploading}
                 ><Smile size={17} /></button>
                 <textarea

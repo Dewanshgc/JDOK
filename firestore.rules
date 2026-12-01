@@ -21,7 +21,24 @@ service cloud.firestore {
         && request.resource.data.displayName.size() <= 100
         && request.resource.data.email is string
         && request.resource.data.email.size() <= 254
-        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt']);
+        && (!('about' in request.resource.data)
+          || (request.resource.data.about is string
+            && request.resource.data.about.size() <= 200))
+        && (!('photoFileId' in request.resource.data)
+          || (request.resource.data.photoFileId is string
+            && request.resource.data.photoFileId.size() <= 200))
+        && (!('photoMimeType' in request.resource.data)
+          || request.resource.data.photoMimeType is string)
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'about',
+          'photoFileId',
+          'photoMimeType',
+          'createdAt',
+          'updatedAt'
+        ]);
       allow delete: if false;
     }
 

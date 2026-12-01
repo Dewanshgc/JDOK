@@ -47,6 +47,8 @@ jobs:
       - name: Smoke-check GitHub Pages output
         run: |
           test -s dist/index.html
+          test -f dist/.nojekyll
+          test -s dist/404.html
           test -s dist/jdok-icon.svg
           test -s dist/manifest.webmanifest
           test -s dist/sw.js

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>JDOK</title>
+  </head>
+  <body>
+    <script>
+      const basePath = '/JDOK/';
+      const path = window.location.pathname;
+      if (path.startsWith(basePath)) {
+        window.location.replace(basePath + '?redirect=' + encodeURIComponent(path.slice(basePath.length)));
+      } else {
+        window.location.replace(basePath);
+      }
+    </script>
+  </body>
+</html>
