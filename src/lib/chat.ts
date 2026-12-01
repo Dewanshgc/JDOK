@@ -19,8 +19,12 @@ import { apiBaseUrl, requireFirebase } from './firebase'
 export interface Chat {
   id: string
   title: string
+  description?: string
   createdBy: string
   memberUids: string[]
+  adminUids?: string[]
+  photoFileId?: string
+  photoMimeType?: string
   isGroup?: boolean
   updatedAt?: Timestamp
   lastMessagePreview?: string
@@ -53,6 +57,16 @@ export interface ChatDirectoryUser {
   uid: string
   displayName: string
   email: string
+  about?: string
+  photoFileId?: string
+  photoMimeType?: string
+}
+
+export interface UserProfile {
+  displayName: string
+  about: string
+  photoFileId: string
+  photoMimeType: string
 }
 
 function chatsFromSnapshot(snapshot: QuerySnapshot<DocumentData>): Chat[] {
@@ -110,6 +124,9 @@ export async function listAvailableUsers(currentUid: string): Promise<ChatDirect
       uid: userDoc.id,
       displayName: typeof userDoc.data().displayName === 'string' ? userDoc.data().displayName : '',
       email: typeof userDoc.data().email === 'string' ? userDoc.data().email : '',
+      about: typeof userDoc.data().about === 'string' ? userDoc.data().about : '',
+      photoFileId: typeof userDoc.data().photoFileId === 'string' ? userDoc.data().photoFileId : '',
+      photoMimeType: typeof userDoc.data().photoMimeType === 'string' ? userDoc.data().photoMimeType : '',
     }))
     .filter((directoryUser) => directoryUser.uid !== currentUid && directoryUser.email)
     .sort((left, right) => left.displayName.localeCompare(right.displayName))
@@ -124,6 +141,9 @@ export async function listChatMembers(memberUids: string[]): Promise<ChatDirecto
       uid: userDoc.id,
       displayName: typeof data.displayName === 'string' ? data.displayName : '',
       email: typeof data.email === 'string' ? data.email : '',
+      about: typeof data.about === 'string' ? data.about : '',
+      photoFileId: typeof data.photoFileId === 'string' ? data.photoFileId : '',
+      photoMimeType: typeof data.photoMimeType === 'string' ? data.photoMimeType : '',
     }]
   }))
   return memberUids.map((uid) => membersByUid.get(uid) ?? {
@@ -131,6 +151,23 @@ export async function listChatMembers(memberUids: string[]): Promise<ChatDirecto
     displayName: 'JDOK member',
     email: '',
   })
+}
+
+export function subscribeToUserProfile(
+  uid: string,
+  onChange: (profile: UserProfile) => void,
+  onError: (error: Error) => void,
+) {
+  const { db } = requireFirebase()
+  return onSnapshot(doc(db, 'users', uid), (snapshot) => {
+    const data = snapshot.data() ?? {}
+    onChange({
+      displayName: typeof data.displayName === 'string' ? data.displayName : '',
+      about: typeof data.about === 'string' ? data.about : '',
+      photoFileId: typeof data.photoFileId === 'string' ? data.photoFileId : '',
+      photoMimeType: typeof data.photoMimeType === 'string' ? data.photoMimeType : '',
+    })
+  }, onError)
 }
 
 async function chatApiRequest<T>(
@@ -169,9 +206,17 @@ export async function createChat(title: string, memberEmails: string[], user: Us
 }
 
 export async function renameChat(chatId: string, title: string, user: User) {
+  await updateChatDetails(chatId, { title }, user)
+}
+
+export async function updateChatDetails(
+  chatId: string,
+  details: { title: string; description?: string },
+  user: User,
+) {
   await chatApiRequest(`/chats/${encodeURIComponent(chatId)}`, user, {
     method: 'PATCH',
-    body: JSON.stringify({ title }),
+    body: JSON.stringify(details),
   })
 }
 
@@ -191,8 +236,84 @@ export async function removeChatMember(chatId: string, memberUid: string, user: 
   )
 }
 
+export async function setChatMemberAdmin(chatId: string, memberUid: string, admin: boolean, user: User) {
+  await chatApiRequest(
+    `/chats/${encodeURIComponent(chatId)}/members/${encodeURIComponent(memberUid)}`,
+    user,
+    { method: 'PATCH', body: JSON.stringify({ admin }) },
+  )
+}
+
+export async function transferGroupCreator(chatId: string, memberUid: string, user: User) {
+  await chatApiRequest(`/chats/${encodeURIComponent(chatId)}/creator`, user, {
+    method: 'POST',
+    body: JSON.stringify({ memberUid }),
+  })
+}
+
 export async function deleteChat(chatId: string, user: User) {
   await chatApiRequest(`/chats/${encodeURIComponent(chatId)}`, user, { method: 'DELETE' })
+}
+
+export async function updateUserProfile(
+  details: { displayName: string; about: string },
+  user: User,
+) {
+  await chatApiRequest('/profile', user, {
+    method: 'PATCH',
+    body: JSON.stringify(details),
+  })
+}
+
+export async function uploadProfilePhoto(file: File, user: User) {
+  return chatApiRequest<{ photoFileId: string; cleanupWarning?: string }>('/profile/photo', user, {
+    method: 'POST',
+    body: file,
+    headers: { 'Content-Type': file.type },
+  })
+}
+
+export async function removeProfilePhoto(user: User) {
+  return chatApiRequest<{ cleanupWarning?: string }>('/profile/photo', user, { method: 'DELETE' })
+}
+
+export async function uploadGroupPhoto(chatId: string, file: File, user: User) {
+  return chatApiRequest<{ photoFileId: string; cleanupWarning?: string }>(
+    `/chats/${encodeURIComponent(chatId)}/photo`,
+    user,
+    { method: 'POST', body: file, headers: { 'Content-Type': file.type } },
+  )
+}
+
+export async function removeGroupPhoto(chatId: string, user: User) {
+  return chatApiRequest<{ cleanupWarning?: string }>(
+    `/chats/${encodeURIComponent(chatId)}/photo`,
+    user,
+    { method: 'DELETE' },
+  )
+}
+
+async function downloadAvatar(path: string, user: User) {
+  if (!apiBaseUrl) throw new Error('VITE_API_BASE_URL is missing from configuration.')
+  const token = await getIdToken(user)
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!response.ok) {
+    const result = await response.json() as { error?: string }
+    throw new Error(result.error || `JDOK request failed (${response.status}).`)
+  }
+  return response.blob()
+}
+
+export async function downloadProfilePhoto(uid: string, photoFileId: string, user: User) {
+  const params = new URLSearchParams({ uid, photoFileId })
+  return downloadAvatar(`/profile/photo?${params.toString()}`, user)
+}
+
+export async function downloadGroupPhoto(chatId: string, photoFileId: string, user: User) {
+  const params = new URLSearchParams({ photoFileId })
+  return downloadAvatar(`/chats/${encodeURIComponent(chatId)}/photo?${params.toString()}`, user)
 }
 
 export async function sendTextMessage(chat: Chat, user: User, text: string, mentions: string[] = []) {

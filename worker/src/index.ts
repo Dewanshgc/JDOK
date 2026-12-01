@@ -23,6 +23,7 @@ interface FirestoreDocument {
 interface FirestoreValue {
   stringValue?: string
   integerValue?: string
+  booleanValue?: boolean
   arrayValue?: { values?: FirestoreValue[] }
 }
 
@@ -50,7 +51,9 @@ class ApiError extends Error {
 }
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+const MAX_AVATAR_BYTES = 3 * 1024 * 1024
 const MAX_CHAT_MEMBERS = 30
+const ALLOWED_AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -240,6 +243,10 @@ function fieldStrings(document: FirestoreDocument, name: string) {
   return document.fields?.[name]?.arrayValue?.values?.map((value) => value.stringValue ?? '') ?? []
 }
 
+function fieldBoolean(document: FirestoreDocument, name: string) {
+  return document.fields?.[name]?.booleanValue ?? false
+}
+
 function stringArrayField(values: string[]) {
   return { arrayValue: { values: values.map((value) => ({ stringValue: value })) } }
 }
@@ -268,10 +275,40 @@ async function updateChatFields(
   await firestoreJson<FirestoreDocument>(response, 'Chat update')
 }
 
+async function updateUserFields(
+  uid: string,
+  userDocument: FirestoreDocument,
+  env: Env,
+  values: Record<string, unknown>,
+) {
+  const query = new URLSearchParams()
+  for (const field of Object.keys(values)) query.append('updateMask.fieldPaths', field)
+  if (userDocument.updateTime) query.set('currentDocument.updateTime', userDocument.updateTime)
+  const response = await firestoreRequest(
+    env,
+    `documents/users/${encodeURIComponent(uid)}?${query.toString()}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ fields: values }),
+    },
+  )
+  if (response.status === 409 || response.status === 400) {
+    console.error('Profile update conflicted with another change', response.status)
+    throw new ApiError(409, 'Your profile changed at the same time. Refresh and try again.')
+  }
+  await firestoreJson<FirestoreDocument>(response, 'Profile update')
+}
+
 async function readChatDocument(chatId: string, env: Env) {
   if (!chatId || chatId.length > 128) throw new ApiError(400, 'A valid chat ID is required.')
   const response = await firestoreRequest(env, `documents/chats/${encodeURIComponent(chatId)}`)
   return firestoreJson<FirestoreDocument>(response, 'Chat lookup')
+}
+
+async function readUserDocument(uid: string, env: Env) {
+  if (!uid || uid.length > 128) throw new ApiError(400, 'A valid user ID is required.')
+  const response = await firestoreRequest(env, `documents/users/${encodeURIComponent(uid)}`)
+  return firestoreJson<FirestoreDocument>(response, 'Profile lookup')
 }
 
 async function requireChatMember(chatId: string, uid: string, env: Env) {
@@ -280,6 +317,19 @@ async function requireChatMember(chatId: string, uid: string, env: Env) {
     throw new ApiError(403, 'You are not a member of this conversation.')
   }
   return { createdBy: fieldString(chat, 'createdBy'), document: chat }
+}
+
+async function requireGroupManager(chatId: string, uid: string, env: Env) {
+  const membership = await requireChatMember(chatId, uid, env)
+  const members = fieldStrings(membership.document, 'memberUids')
+  if (!fieldBoolean(membership.document, 'isGroup') && members.length <= 2) {
+    throw new ApiError(400, 'Group settings are only available in group conversations.')
+  }
+  const admins = fieldStrings(membership.document, 'adminUids')
+  if (membership.createdBy !== uid && !admins.includes(uid)) {
+    throw new ApiError(403, 'Only the group creator or an admin can change group settings.')
+  }
+  return { ...membership, members, admins }
 }
 
 async function readLimitedBody(request: Request, maxBytes: number) {
@@ -367,8 +417,12 @@ async function createChat(request: Request, env: Env, uid: string) {
       body: JSON.stringify({
         fields: {
           title: { stringValue: title },
+          description: { stringValue: '' },
           createdBy: { stringValue: uid },
           memberUids: { arrayValue: { values: [uid, ...invitedUids].map((memberUid) => ({ stringValue: memberUid })) } },
+          adminUids: stringArrayField([]),
+          groupPhotoFileId: { stringValue: '' },
+          groupPhotoMimeType: { stringValue: '' },
           isGroup: { booleanValue: invitedUids.length > 1 },
           createdAt: { timestampValue: now },
           updatedAt: { timestampValue: now },
@@ -384,29 +438,43 @@ async function createChat(request: Request, env: Env, uid: string) {
 
 async function readJsonBody<T>(request: Request): Promise<T> {
   const bodyBytes = await readLimitedBody(request, 32 * 1024)
+  let body: unknown
   try {
-    return JSON.parse(new TextDecoder().decode(bodyBytes)) as T
+    body = JSON.parse(new TextDecoder().decode(bodyBytes))
   } catch {
     throw new ApiError(400, 'The request is not valid JSON.')
   }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new ApiError(400, 'The request body must be a JSON object.')
+  }
+  return body as T
 }
 
-async function renameChat(request: Request, env: Env, uid: string, chatId: string, corsHeaders: Headers) {
-  const { createdBy, document } = await requireChatMember(chatId, uid, env)
-  if (createdBy !== uid) throw new ApiError(403, 'Only the group creator can change its name.')
-  const body = await readJsonBody<{ title?: unknown }>(request)
-  const title = typeof body.title === 'string' ? body.title.trim() : ''
-  if (!title || title.length > 70) throw new ApiError(400, 'Group name must be between 1 and 70 characters.')
-  await updateChatFields(chatId, document, env, {
-    title: { stringValue: title },
+async function updateGroupDetails(request: Request, env: Env, uid: string, chatId: string, corsHeaders: Headers) {
+  const { document } = await requireGroupManager(chatId, uid, env)
+  const body = await readJsonBody<{ title?: unknown; description?: unknown }>(request)
+  const fields: Record<string, unknown> = {
     updatedAt: { timestampValue: new Date().toISOString() },
-  })
+  }
+  if ('title' in body) {
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    if (!title || title.length > 70) throw new ApiError(400, 'Group name must be between 1 and 70 characters.')
+    fields.title = { stringValue: title }
+  }
+  if ('description' in body) {
+    const description = typeof body.description === 'string' ? body.description.trim() : ''
+    if (description.length > 500) throw new ApiError(400, 'Group details must be 500 characters or fewer.')
+    fields.description = { stringValue: description }
+  }
+  if (!('title' in body) && !('description' in body)) {
+    throw new ApiError(400, 'Provide a group name or group details to update.')
+  }
+  await updateChatFields(chatId, document, env, fields)
   return jsonResponse({ success: true }, 200, corsHeaders)
 }
 
 async function addChatMembers(request: Request, env: Env, uid: string, chatId: string, corsHeaders: Headers) {
-  const { createdBy, document } = await requireChatMember(chatId, uid, env)
-  if (createdBy !== uid) throw new ApiError(403, 'Only the group creator can add members.')
+  const { document } = await requireGroupManager(chatId, uid, env)
   const body = await readJsonBody<{ memberEmails?: unknown }>(request)
   if (!Array.isArray(body.memberEmails)
     || body.memberEmails.some((email) => typeof email !== 'string' || email.length > 254)) {
@@ -467,18 +535,76 @@ async function removeChatMember(
 ) {
   const { createdBy, document } = await requireChatMember(chatId, actorUid, env)
   const members = fieldStrings(document, 'memberUids')
+  const admins = fieldStrings(document, 'adminUids')
+  const isGroup = fieldBoolean(document, 'isGroup') || members.length > 2
   if (!members.includes(memberUid)) throw new ApiError(404, 'That member is no longer in this conversation.')
-  if (actorUid !== createdBy && actorUid !== memberUid) {
-    throw new ApiError(403, 'Only the group creator can remove other members.')
+  if (actorUid !== memberUid) {
+    if (!isGroup || (actorUid !== createdBy && !admins.includes(actorUid))) {
+      throw new ApiError(403, 'Only a group admin can remove other members.')
+    }
+    if (memberUid === createdBy) throw new ApiError(403, 'The group creator cannot be removed.')
+    if (admins.includes(memberUid) && actorUid !== createdBy) {
+      throw new ApiError(403, 'Only the group creator can remove another admin.')
+    }
   }
   const remainingMembers = members.filter((uid) => uid !== memberUid)
-  const nextCreator = memberUid === createdBy ? remainingMembers[0] ?? createdBy : createdBy
+  const remainingAdmins = admins.filter((uid) => uid !== memberUid)
+  const nextCreator = memberUid === createdBy
+    ? remainingAdmins.find((uid) => remainingMembers.includes(uid)) ?? remainingMembers[0] ?? createdBy
+    : createdBy
   await updateChatFields(chatId, document, env, {
     memberUids: stringArrayField(remainingMembers),
+    adminUids: stringArrayField(remainingAdmins.filter((uid) => uid !== nextCreator)),
     createdBy: { stringValue: nextCreator },
     updatedAt: { timestampValue: new Date().toISOString() },
   })
   return jsonResponse({ memberUids: remainingMembers }, 200, corsHeaders)
+}
+
+async function setGroupAdmin(
+  request: Request,
+  env: Env,
+  actorUid: string,
+  chatId: string,
+  memberUid: string,
+  corsHeaders: Headers,
+) {
+  const { createdBy, document, members, admins } = await requireGroupManager(chatId, actorUid, env)
+  if (createdBy !== actorUid) throw new ApiError(403, 'Only the group creator can change admin roles.')
+  if (!members.includes(memberUid)) throw new ApiError(404, 'That member is no longer in this group.')
+  if (memberUid === createdBy) throw new ApiError(400, 'The group creator is already the group owner.')
+  const body = await readJsonBody<{ admin?: unknown }>(request)
+  if (typeof body.admin !== 'boolean') throw new ApiError(400, 'Choose whether this member should be an admin.')
+  const nextAdmins = body.admin
+    ? [...new Set([...admins, memberUid])]
+    : admins.filter((uid) => uid !== memberUid)
+  await updateChatFields(chatId, document, env, {
+    adminUids: stringArrayField(nextAdmins),
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  return jsonResponse({ adminUids: nextAdmins }, 200, corsHeaders)
+}
+
+async function transferGroupCreator(
+  request: Request,
+  env: Env,
+  actorUid: string,
+  chatId: string,
+  corsHeaders: Headers,
+) {
+  const { createdBy, document, members, admins } = await requireGroupManager(chatId, actorUid, env)
+  if (createdBy !== actorUid) throw new ApiError(403, 'Only the current group creator can transfer ownership.')
+  const body = await readJsonBody<{ memberUid?: unknown }>(request)
+  const nextCreator = typeof body.memberUid === 'string' ? body.memberUid : ''
+  if (!members.includes(nextCreator) || nextCreator === createdBy) {
+    throw new ApiError(400, 'Choose another current group member as the new creator.')
+  }
+  await updateChatFields(chatId, document, env, {
+    createdBy: { stringValue: nextCreator },
+    adminUids: stringArrayField([...new Set([...admins, createdBy].filter((uid) => uid !== nextCreator))]),
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  return jsonResponse({ createdBy: nextCreator }, 200, corsHeaders)
 }
 
 async function deleteChatForEveryone(env: Env, uid: string, chatId: string, corsHeaders: Headers) {
@@ -490,6 +616,131 @@ async function deleteChatForEveryone(env: Env, uid: string, chatId: string, cors
     updatedAt: { timestampValue: new Date().toISOString() },
   })
   return jsonResponse({ success: true }, 200, corsHeaders)
+}
+
+async function cleanupPreviousImage(oldFileId: string, newFileId: string, env: Env) {
+  if (!oldFileId || oldFileId === newFileId) return ''
+  try {
+    await deleteDriveImage(oldFileId, env)
+    return ''
+  } catch (error) {
+    console.error('Previous profile or group image remains in Drive', error instanceof Error ? error.message : 'Unknown error')
+    return 'The new image was saved, but the previous image could not be removed from Drive.'
+  }
+}
+
+async function cleanupFailedImageUpload(fileId: string, env: Env) {
+  try {
+    await deleteDriveImage(fileId, env)
+  } catch (error) {
+    console.error('Unattached profile or group image could not be removed from Drive', error instanceof Error ? error.message : 'Unknown error')
+  }
+}
+
+async function updateUserProfile(request: Request, env: Env, uid: string, corsHeaders: Headers) {
+  const body = await readJsonBody<{ displayName?: unknown; about?: unknown }>(request)
+  const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
+  const about = typeof body.about === 'string' ? body.about.trim() : ''
+  if (!displayName || displayName.length > 100) {
+    throw new ApiError(400, 'Your display name must be between 1 and 100 characters.')
+  }
+  if (about.length > 200) throw new ApiError(400, 'Your profile details must be 200 characters or fewer.')
+  const userDocument = await readUserDocument(uid, env)
+  await updateUserFields(uid, userDocument, env, {
+    displayName: { stringValue: displayName },
+    about: { stringValue: about },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  return jsonResponse({ success: true }, 200, corsHeaders)
+}
+
+async function uploadUserPhoto(request: Request, env: Env, uid: string, corsHeaders: Headers) {
+  const userDocument = await readUserDocument(uid, env)
+  const previousFileId = fieldString(userDocument, 'photoFileId')
+  const image = await uploadPrivateImage(request, env, uid, 'profile')
+  try {
+    await updateUserFields(uid, userDocument, env, {
+      photoFileId: { stringValue: image.fileId },
+      photoMimeType: { stringValue: image.mimeType },
+      updatedAt: { timestampValue: new Date().toISOString() },
+    })
+  } catch (error) {
+    await cleanupFailedImageUpload(image.fileId, env)
+    throw error
+  }
+  const cleanupWarning = await cleanupPreviousImage(previousFileId, image.fileId, env)
+  return jsonResponse({ photoFileId: image.fileId, cleanupWarning }, 200, corsHeaders)
+}
+
+async function removeUserPhoto(env: Env, uid: string, corsHeaders: Headers) {
+  const userDocument = await readUserDocument(uid, env)
+  const previousFileId = fieldString(userDocument, 'photoFileId')
+  await updateUserFields(uid, userDocument, env, {
+    photoFileId: { stringValue: '' },
+    photoMimeType: { stringValue: '' },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  const cleanupWarning = await cleanupPreviousImage(previousFileId, '', env)
+  return jsonResponse({ success: true, cleanupWarning }, 200, corsHeaders)
+}
+
+async function downloadUserPhoto(
+  request: Request,
+  env: Env,
+  corsHeaders: Headers,
+) {
+  await authenticate(request, env)
+  const url = new URL(request.url)
+  const profileUid = url.searchParams.get('uid') ?? ''
+  const requestedFileId = url.searchParams.get('photoFileId') ?? ''
+  const userDocument = await readUserDocument(profileUid, env)
+  const fileId = fieldString(userDocument, 'photoFileId')
+  if (!fileId || fileId !== requestedFileId) throw new ApiError(404, 'No profile photo has been set.')
+  return serveDriveImage(fileId, fieldString(userDocument, 'photoMimeType'), env, corsHeaders)
+}
+
+async function uploadGroupPhoto(request: Request, env: Env, uid: string, chatId: string, corsHeaders: Headers) {
+  const { document } = await requireGroupManager(chatId, uid, env)
+  const previousFileId = fieldString(document, 'groupPhotoFileId')
+  const image = await uploadPrivateImage(request, env, uid, 'group')
+  try {
+    await updateChatFields(chatId, document, env, {
+      groupPhotoFileId: { stringValue: image.fileId },
+      groupPhotoMimeType: { stringValue: image.mimeType },
+      updatedAt: { timestampValue: new Date().toISOString() },
+    })
+  } catch (error) {
+    await cleanupFailedImageUpload(image.fileId, env)
+    throw error
+  }
+  const cleanupWarning = await cleanupPreviousImage(previousFileId, image.fileId, env)
+  return jsonResponse({ photoFileId: image.fileId, cleanupWarning }, 200, corsHeaders)
+}
+
+async function removeGroupPhoto(env: Env, uid: string, chatId: string, corsHeaders: Headers) {
+  const { document } = await requireGroupManager(chatId, uid, env)
+  const previousFileId = fieldString(document, 'groupPhotoFileId')
+  await updateChatFields(chatId, document, env, {
+    groupPhotoFileId: { stringValue: '' },
+    groupPhotoMimeType: { stringValue: '' },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  })
+  const cleanupWarning = await cleanupPreviousImage(previousFileId, '', env)
+  return jsonResponse({ success: true, cleanupWarning }, 200, corsHeaders)
+}
+
+async function downloadGroupPhoto(
+  request: Request,
+  env: Env,
+  uid: string,
+  chatId: string,
+  corsHeaders: Headers,
+) {
+  const { document } = await requireChatMember(chatId, uid, env)
+  const requestedFileId = new URL(request.url).searchParams.get('photoFileId') ?? ''
+  const fileId = fieldString(document, 'groupPhotoFileId')
+  if (!fileId || fileId !== requestedFileId) throw new ApiError(404, 'No group photo has been set.')
+  return serveDriveImage(fileId, fieldString(document, 'groupPhotoMimeType'), env, corsHeaders)
 }
 
 function cleanFilename(rawName: string) {
@@ -605,6 +856,78 @@ async function getDriveAccessToken(env: Env) {
     expiresAt: Date.now() + (result.expires_in ?? 3600) * 1000,
   }
   return driveAccessToken.value
+}
+
+async function uploadPrivateImage(request: Request, env: Env, uid: string, category: string) {
+  const mimeType = request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() ?? ''
+  if (!ALLOWED_AVATAR_TYPES.has(mimeType)) {
+    throw new ApiError(400, 'Choose a JPEG, PNG, or WebP image.')
+  }
+  const bytes = await readLimitedBody(request, MAX_AVATAR_BYTES)
+  if (!bytes.byteLength) throw new ApiError(400, 'The image upload is empty.')
+  const boundary = `jdok-${crypto.randomUUID()}`
+  const source = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes)
+      controller.close()
+    },
+  })
+  const { stream } = makeMultipartBody(
+    source,
+    boundary,
+    { name: `jdok-${category}-${uid}-${crypto.randomUUID()}`, parents: [env.DRIVE_FOLDER_ID] },
+    mimeType,
+  )
+  const accessToken = await getDriveAccessToken(env)
+  const response = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body: stream,
+    },
+  )
+  if (!response.ok) {
+    console.error('Google Drive avatar upload failed', response.status)
+    throw new ApiError(502, 'The image could not be stored in the shared Drive.')
+  }
+  const file = await response.json() as DriveFile
+  if (!file.id) throw new ApiError(502, 'Google Drive did not return an image ID.')
+  return { fileId: file.id, mimeType }
+}
+
+async function deleteDriveImage(fileId: string, env: Env) {
+  if (!fileId) return
+  const accessToken = await getDriveAccessToken(env)
+  const response = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok && response.status !== 404) {
+    console.error('Google Drive avatar cleanup failed', response.status)
+    throw new ApiError(502, 'The image was updated, but the previous Drive image could not be removed.')
+  }
+}
+
+async function serveDriveImage(fileId: string, mimeType: string, env: Env, corsHeaders: Headers) {
+  if (!fileId) throw new ApiError(404, 'No profile or group photo has been set.')
+  const accessToken = await getDriveAccessToken(env)
+  const response = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  )
+  if (!response.ok) {
+    console.error('Google Drive avatar download failed', response.status)
+    throw new ApiError(502, 'The image could not be loaded from the shared Drive.')
+  }
+  const headers = new Headers(corsHeaders)
+  headers.set('Content-Type', ALLOWED_AVATAR_TYPES.has(mimeType) ? mimeType : 'application/octet-stream')
+  headers.set('Cache-Control', 'private, no-store')
+  headers.set('X-Content-Type-Options', 'nosniff')
+  return new Response(response.body, { headers })
 }
 
 async function uploadFile(request: Request, env: Env, uid: string, corsHeaders: Headers) {
@@ -787,16 +1110,45 @@ export default {
         return await createChat(request, env, uid)
       }
 
+      if (request.method === 'PATCH' && url.pathname === '/profile') {
+        const { uid } = await authenticate(request, env)
+        return await updateUserProfile(request, env, uid, corsHeaders)
+      }
+      if (url.pathname === '/profile/photo') {
+        if (request.method === 'GET') return await downloadUserPhoto(request, env, corsHeaders)
+        const { uid } = await authenticate(request, env)
+        if (request.method === 'POST') return await uploadUserPhoto(request, env, uid, corsHeaders)
+        if (request.method === 'DELETE') return await removeUserPhoto(env, uid, corsHeaders)
+      }
+
+      const groupPhotoRoute = url.pathname.match(/^\/chats\/([^/]+)\/photo$/)
+      if (groupPhotoRoute) {
+        const { uid } = await authenticate(request, env)
+        const chatId = decodeURIComponent(groupPhotoRoute[1])
+        if (request.method === 'GET') return await downloadGroupPhoto(request, env, uid, chatId, corsHeaders)
+        if (request.method === 'POST') return await uploadGroupPhoto(request, env, uid, chatId, corsHeaders)
+        if (request.method === 'DELETE') return await removeGroupPhoto(env, uid, chatId, corsHeaders)
+      }
+
+      const creatorRoute = url.pathname.match(/^\/chats\/([^/]+)\/creator$/)
+      if (creatorRoute && request.method === 'POST') {
+        const { uid } = await authenticate(request, env)
+        return await transferGroupCreator(request, env, uid, decodeURIComponent(creatorRoute[1]), corsHeaders)
+      }
+
       const chatRoute = url.pathname.match(/^\/chats\/([^/]+)(?:\/members(?:\/([^/]+))?)?$/)
       if (chatRoute) {
         const { uid } = await authenticate(request, env)
         const chatId = decodeURIComponent(chatRoute[1])
         const memberUid = chatRoute[2] ? decodeURIComponent(chatRoute[2]) : ''
         if (request.method === 'PATCH' && !url.pathname.includes('/members')) {
-          return await renameChat(request, env, uid, chatId, corsHeaders)
+          return await updateGroupDetails(request, env, uid, chatId, corsHeaders)
         }
         if (request.method === 'POST' && url.pathname.endsWith('/members')) {
           return await addChatMembers(request, env, uid, chatId, corsHeaders)
+        }
+        if (request.method === 'PATCH' && memberUid) {
+          return await setGroupAdmin(request, env, uid, chatId, memberUid, corsHeaders)
         }
         if (request.method === 'DELETE' && memberUid) {
           return await removeChatMember(env, uid, chatId, memberUid, corsHeaders)

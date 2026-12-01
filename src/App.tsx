@@ -3,6 +3,8 @@ import {
   ArrowUpRight,
   CheckCheck,
   Check,
+  Camera,
+  Crown,
   Download,
   FileText,
   Image,
@@ -16,6 +18,7 @@ import {
   Plus,
   Search,
   Send,
+  ShieldCheck,
   ShieldAlert,
   Trash2,
   UserRound,
@@ -42,22 +45,33 @@ import {
   addChatMembers,
   deleteChat,
   deleteMessage,
+  downloadGroupPhoto,
+  downloadProfilePhoto,
   editTextMessage,
   downloadFile,
   listChatMembers,
   listAvailableUsers,
   removeChatMember,
   removeFile,
-  renameChat,
+  removeGroupPhoto,
+  removeProfilePhoto,
+  setChatMemberAdmin,
   sendFileMessage,
   sendTextMessage,
+  subscribeToUserProfile,
   subscribeToMessages,
   subscribeToChats,
+  transferGroupCreator,
+  updateChatDetails,
+  updateUserProfile,
   uploadFile,
+  uploadGroupPhoto,
+  uploadProfilePhoto,
   type Chat,
   type ChatFile,
   type ChatMessage,
   type ChatDirectoryUser,
+  type UserProfile,
   mimeTypeForUpload,
 } from './lib/chat'
 import { auth, isFirebaseConfigured, requireFirebase } from './lib/firebase'
@@ -74,6 +88,8 @@ const THEME_OPTIONS = [
 type ThemeName = typeof THEME_OPTIONS[number]['value']
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+const MAX_AVATAR_BYTES = 3 * 1024 * 1024
+const ALLOWED_AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const ALLOWED_FILE_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -286,6 +302,59 @@ function AttachmentPreview({
   return null
 }
 
+function RemoteAvatar({
+  kind,
+  resourceId,
+  photoFileId,
+  user,
+  initial,
+  label,
+  className,
+}: {
+  kind: 'profile' | 'group'
+  resourceId: string
+  photoFileId?: string
+  user: User
+  initial: string
+  label: string
+  className: string
+}) {
+  const [loadedPhoto, setLoadedPhoto] = useState<{ key: string; url: string; error: boolean } | null>(null)
+  const photoKey = `${kind}:${resourceId}:${photoFileId ?? ''}`
+  const photo = loadedPhoto?.key === photoKey ? loadedPhoto : null
+
+  useEffect(() => {
+    if (!photoFileId) return
+    let active = true
+    let objectUrl = ''
+    const loadPhoto = kind === 'profile'
+      ? downloadProfilePhoto(resourceId, photoFileId, user)
+      : downloadGroupPhoto(resourceId, photoFileId, user)
+    loadPhoto.then((blob) => {
+      if (!active) return
+      objectUrl = URL.createObjectURL(blob)
+      setLoadedPhoto({ key: photoKey, url: objectUrl, error: false })
+    }).catch(() => {
+      if (active) setLoadedPhoto({ key: photoKey, url: '', error: true })
+    })
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [kind, photoFileId, photoKey, resourceId, user])
+
+  return (
+    <span
+      className={`avatar ${className}`}
+      role="img"
+      aria-label={label}
+      title={photo?.error ? `${label} photo could not be loaded` : label}
+    >
+      {photo?.url ? <img src={photo.url} alt="" /> : initial}
+    </span>
+  )
+}
+
 function App() {
   const [theme, setTheme] = useState<ThemeName>(getSavedTheme)
   const [user, setUser] = useState<User | null>(null)
@@ -298,6 +367,15 @@ function App() {
   const [editingMessageId, setEditingMessageId] = useState('')
   const [chatTitle, setChatTitle] = useState('')
   const [groupNameDraft, setGroupNameDraft] = useState('')
+  const [groupDescriptionDraft, setGroupDescriptionDraft] = useState('')
+  const [userProfile, setUserProfile] = useState<UserProfile>({
+    displayName: '',
+    about: '',
+    photoFileId: '',
+    photoMimeType: '',
+  })
+  const [profileNameDraft, setProfileNameDraft] = useState('')
+  const [profileAboutDraft, setProfileAboutDraft] = useState('')
   const [availableUsers, setAvailableUsers] = useState<ChatDirectoryUser[]>([])
   const [chatMembers, setChatMembers] = useState<ChatDirectoryUser[]>([])
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
@@ -308,9 +386,13 @@ function App() {
   const [loadingUsers, setLoadingUsers] = useState(false)
   const [loadingChatMembers, setLoadingChatMembers] = useState(false)
   const [savingGroup, setSavingGroup] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const [profileNotice, setProfileNotice] = useState('')
   const [directoryError, setDirectoryError] = useState('')
   const [showNewChat, setShowNewChat] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
+  const [showProfileSettings, setShowProfileSettings] = useState(false)
   const [showChatDetails, setShowChatDetails] = useState(false)
   const [showMentionPicker, setShowMentionPicker] = useState(false)
   const [featureNotice, setFeatureNotice] = useState('')
@@ -327,6 +409,8 @@ function App() {
   const imageInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const documentInputRef = useRef<HTMLInputElement>(null)
+  const profilePhotoInputRef = useRef<HTMLInputElement>(null)
+  const groupPhotoInputRef = useRef<HTMLInputElement>(null)
 
   function selectChat(chatId: string) {
     if (activeChatIdRef.current !== chatId) {
@@ -358,6 +442,14 @@ function App() {
       setAuthLoading(false)
     })
   }, [])
+
+  useEffect(() => {
+    if (!user) {
+      setUserProfile({ displayName: '', about: '', photoFileId: '', photoMimeType: '' })
+      return
+    }
+    return subscribeToUserProfile(user.uid, setUserProfile, (error) => setPageError(error.message))
+  }, [user])
 
   useEffect(() => {
     if (!user) {
@@ -413,6 +505,9 @@ function App() {
       || directoryUser.email.toLocaleLowerCase().includes(searchTerm)
   })
   const isGroupChat = Boolean(activeChat && (activeChat.isGroup ?? activeChat.memberUids.length > 2))
+  const isGroupCreator = Boolean(activeChat && activeChat.createdBy === user?.uid)
+  const groupAdminUids = activeChat?.adminUids ?? []
+  const isGroupAdmin = Boolean(isGroupChat && (isGroupCreator || groupAdminUids.includes(user?.uid ?? '')))
   const addableMembers = availableUsers.filter((directoryUser) =>
     !activeChat?.memberUids.includes(directoryUser.uid)
     && `${directoryUser.displayName} ${directoryUser.email}`.toLocaleLowerCase().includes(memberSearch.trim().toLocaleLowerCase()))
@@ -435,6 +530,125 @@ function App() {
     }
   }
 
+  function openProfileSettings() {
+    if (!user) return
+    setProfileNameDraft(userProfile.displayName || user.displayName || '')
+    setProfileAboutDraft(userProfile.about)
+    setProfileError('')
+    setProfileNotice('')
+    setShowProfileSettings(true)
+  }
+
+  async function saveProfileDetails() {
+    if (!user || savingProfile) return
+    const displayName = profileNameDraft.trim()
+    const about = profileAboutDraft.trim()
+    if (!displayName || displayName.length > 100) {
+      setProfileError('Your name must be between 1 and 100 characters.')
+      return
+    }
+    if (about.length > 200) {
+      setProfileError('Your profile details must be 200 characters or fewer.')
+      return
+    }
+    setSavingProfile(true)
+    setProfileError('')
+    setProfileNotice('')
+    try {
+      await updateProfile(user, { displayName })
+      await updateUserProfile({ displayName, about }, user)
+      setProfileNotice('Profile details saved.')
+    } catch (error) {
+      setProfileError(errorText(error))
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  function validateAvatarFile(file: File) {
+    if (!ALLOWED_AVATAR_TYPES.has(file.type)) return 'Choose a JPEG, PNG, or WebP image.'
+    if (file.size > MAX_AVATAR_BYTES) return 'Profile and group photos must be 3 MB or smaller.'
+    return ''
+  }
+
+  async function handleProfilePhotoSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || !user || savingProfile) return
+    const validationError = validateAvatarFile(file)
+    if (validationError) {
+      setProfileError(validationError)
+      return
+    }
+    setSavingProfile(true)
+    setProfileError('')
+    setProfileNotice('')
+    try {
+      const result = await uploadProfilePhoto(file, user)
+      setUserProfile((current) => ({
+        ...current,
+        photoFileId: result.photoFileId,
+        photoMimeType: file.type,
+      }))
+      setProfileNotice(result.cleanupWarning || 'Profile photo updated.')
+    } catch (error) {
+      setProfileError(errorText(error))
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  async function clearProfilePhoto() {
+    if (!user || savingProfile || !userProfile.photoFileId) return
+    setSavingProfile(true)
+    setProfileError('')
+    setProfileNotice('')
+    try {
+      const result = await removeProfilePhoto(user)
+      setUserProfile((current) => ({ ...current, photoFileId: '', photoMimeType: '' }))
+      setProfileNotice(result.cleanupWarning || 'Profile photo removed.')
+    } catch (error) {
+      setProfileError(errorText(error))
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  async function handleGroupPhotoSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || !activeChat || !user || savingGroup) return
+    const validationError = validateAvatarFile(file)
+    if (validationError) {
+      setChatError(validationError)
+      return
+    }
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      const result = await uploadGroupPhoto(activeChat.id, file, user)
+      if (result.cleanupWarning) setChatError(result.cleanupWarning)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function clearGroupPhoto() {
+    if (!activeChat || !user || savingGroup || !activeChat.photoFileId) return
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      const result = await removeGroupPhoto(activeChat.id, user)
+      if (result.cleanupWarning) setChatError(result.cleanupWarning)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
   function toggleSelectedUser(uid: string) {
     if (selectedUserIds.includes(uid)) {
       setSelectedUserIds((current) => current.filter((selectedUid) => selectedUid !== uid))
@@ -453,6 +667,7 @@ function App() {
     setShowChatDetails(true)
     setChatError('')
     setGroupNameDraft(activeChat.title)
+    setGroupDescriptionDraft(activeChat.description ?? '')
     setSelectedAddMemberIds([])
     setMemberSearch('')
     setLoadingChatMembers(true)
@@ -476,12 +691,15 @@ function App() {
       : [...current, uid])
   }
 
-  async function saveGroupName() {
+  async function saveGroupDetails() {
     if (!activeChat || !user || !groupNameDraft.trim() || savingGroup) return
     setSavingGroup(true)
     setChatError('')
     try {
-      await renameChat(activeChat.id, groupNameDraft.trim(), user)
+      await updateChatDetails(activeChat.id, {
+        title: groupNameDraft.trim(),
+        description: groupDescriptionDraft.trim(),
+      }, user)
     } catch (error) {
       setChatError(errorText(error))
     } finally {
@@ -516,6 +734,35 @@ function App() {
     try {
       await removeChatMember(activeChat.id, member.uid, user)
       setChatMembers((current) => current.filter((chatMember) => chatMember.uid !== member.uid))
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function changeMemberAdmin(member: ChatDirectoryUser, admin: boolean) {
+    if (!activeChat || !user || !isGroupCreator || savingGroup) return
+    const verb = admin ? 'promote' : 'remove admin rights from'
+    if (!window.confirm(`Are you sure you want to ${verb} ${member.displayName || member.email}?`)) return
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      await setChatMemberAdmin(activeChat.id, member.uid, admin, user)
+    } catch (error) {
+      setChatError(errorText(error))
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  async function transferGroupOwnership(member: ChatDirectoryUser) {
+    if (!activeChat || !user || !isGroupCreator || savingGroup) return
+    if (!window.confirm(`Make ${member.displayName || member.email} the group creator? You will become an admin.`)) return
+    setSavingGroup(true)
+    setChatError('')
+    try {
+      await transferGroupCreator(activeChat.id, member.uid, user)
     } catch (error) {
       setChatError(errorText(error))
     } finally {
@@ -753,13 +1000,22 @@ function App() {
         </div>
 
         <div className="profile-card">
-          <div className="avatar avatar-profile"><UserRound size={19} /></div>
+          <RemoteAvatar
+            kind="profile"
+            resourceId={user.uid}
+            photoFileId={userProfile.photoFileId}
+            user={user}
+            initial={initials(userProfile.displayName || user.displayName || user.email || '')}
+            label={`${userProfile.displayName || user.displayName || 'Your'} profile photo`}
+            className="avatar-profile"
+          />
           <div className="profile-copy">
-            <strong>{user.displayName || user.email || 'JDOK user'}</strong>
+            <strong>{userProfile.displayName || user.displayName || user.email || 'JDOK user'}</strong>
             <span><i className="status-dot connected" />Signed in</span>
           </div>
-          <button className="icon-button subtle-button profile-action" aria-label="Sign out" title="Sign out" onClick={logout}><LogOut size={17} /></button>
+          <button className="icon-button subtle-button profile-action" type="button" aria-label="Edit profile" title="Edit profile" onClick={openProfileSettings}><Pencil size={16} /></button>
         </div>
+        <input ref={profilePhotoInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfilePhotoSelected} />
 
         <div className="sidebar-heading">
           <div><span className="eyebrow">YOUR SPACE</span><h1>Messages</h1></div>
@@ -774,7 +1030,15 @@ function App() {
         <div className="conversation-list">
           {filteredChats.length ? filteredChats.map((chat) => (
             <button className={`conversation-item ${chat.id === activeChatId ? 'selected' : ''}`} key={chat.id} onClick={() => { pendingChatIdRef.current = ''; selectChat(chat.id); setMobileChatOpen(true); setChatError('') }}>
-              <span className="avatar avatar-room avatar-1">{initials(chat.title)}</span>
+              <RemoteAvatar
+                kind="group"
+                resourceId={chat.id}
+                photoFileId={chat.photoFileId}
+                user={user}
+                initial={initials(chat.title)}
+                label={`${chat.title} group photo`}
+                className="avatar-room avatar-1"
+              />
               <span className="conversation-copy">
                 <span className="conversation-title-row"><strong>{chat.title}</strong><time>{formatTime(chat.lastMessageAt)}</time></span>
                 <span className="conversation-preview">{chat.lastMessagePreview || 'Start a conversation'}</span>
@@ -807,7 +1071,15 @@ function App() {
           <div className="conversation-view">
             <header className="chat-header">
               <button className="icon-button back-button" type="button" onClick={() => setMobileChatOpen(false)} aria-label="Back to conversations">←</button>
-              <div className="avatar avatar-room avatar-chat">{initials(activeChat.title)}</div>
+              <RemoteAvatar
+                kind="group"
+                resourceId={activeChat.id}
+                photoFileId={activeChat.photoFileId}
+                user={user}
+                initial={initials(activeChat.title)}
+                label={`${activeChat.title} group photo`}
+                className="avatar-room avatar-chat"
+              />
               <button className="chat-heading chat-members-button" type="button" onClick={openChatDetails} aria-label={`View ${activeChat.memberUids.length} conversation members`}>
                 <h2>{activeChat.title}</h2>
                 <span><UsersRound size={12} /> {activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}</span>
@@ -945,7 +1217,15 @@ function App() {
                           aria-pressed={selected}
                           onClick={() => toggleSelectedUser(directoryUser.uid)}
                         >
-                          <span className="user-option-avatar">{initials(directoryUser.displayName || directoryUser.email)}</span>
+                          <RemoteAvatar
+                            kind="profile"
+                            resourceId={directoryUser.uid}
+                            photoFileId={directoryUser.photoFileId}
+                            user={user}
+                            initial={initials(directoryUser.displayName || directoryUser.email)}
+                            label={`${directoryUser.displayName || 'JDOK user'} profile photo`}
+                            className="user-option-avatar"
+                          />
                           <span className="user-option-copy"><strong>{directoryUser.displayName || 'JDOK user'}</strong><small>{directoryUser.email}</small></span>
                           <span className="user-option-check" aria-hidden="true">{selected && <Check size={15} />}</span>
                         </button>
@@ -957,6 +1237,50 @@ function App() {
               <button className="primary-button dialog-submit" type="submit" disabled={busy || loadingUsers || selectedUserIds.length === 0}>{busy ? 'Creating…' : 'Create conversation'} <ArrowUpRight size={16} /></button>
             </form>
             <p className="dialog-footnote"><ShieldAlert size={14} /> This beta does not provide end-to-end encryption.</p>
+          </section>
+        </div>
+      )}
+
+      {showProfileSettings && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setShowProfileSettings(false)
+        }}>
+          <section className="dialog-card profile-settings-card" role="dialog" aria-modal="true" aria-labelledby="profile-settings-title">
+            <button className="dialog-close icon-button" type="button" onClick={() => setShowProfileSettings(false)} aria-label="Close">×</button>
+            <div className="dialog-icon"><UserRound size={19} /></div>
+            <span className="eyebrow">YOUR ACCOUNT</span>
+            <h2 id="profile-settings-title">Edit profile.</h2>
+            <div className="profile-photo-editor">
+              <RemoteAvatar
+                kind="profile"
+                resourceId={user.uid}
+                photoFileId={userProfile.photoFileId}
+                user={user}
+                initial={initials(userProfile.displayName || user.displayName || user.email || '')}
+                label="Your profile photo"
+                className="profile-photo-preview"
+              />
+              <div className="profile-photo-actions">
+                <button className="primary-button" type="button" onClick={() => profilePhotoInputRef.current?.click()} disabled={savingProfile}>
+                  <Camera size={15} /> {userProfile.photoFileId ? 'Change photo' : 'Add profile photo'}
+                </button>
+                {userProfile.photoFileId && <button className="text-button" type="button" onClick={clearProfilePhoto} disabled={savingProfile}>Remove photo</button>}
+              </div>
+            </div>
+            <div className="dialog-form profile-details-form">
+              <label htmlFor="profile-display-name">Display name
+                <input id="profile-display-name" value={profileNameDraft} onChange={(event) => setProfileNameDraft(event.target.value)} maxLength={100} autoComplete="name" />
+              </label>
+              <label htmlFor="profile-about">About
+                <textarea id="profile-about" value={profileAboutDraft} onChange={(event) => setProfileAboutDraft(event.target.value)} maxLength={200} placeholder="A short note about you" />
+              </label>
+              {profileError && <p className="form-error" role="alert">{profileError}</p>}
+              {profileNotice && <p className="form-success" role="status">{profileNotice}</p>}
+              <button className="primary-button dialog-submit" type="button" onClick={saveProfileDetails} disabled={savingProfile || !profileNameDraft.trim()}>
+                {savingProfile ? 'Saving…' : 'Save profile'}
+              </button>
+            </div>
+            <p className="dialog-footnote">Profile photos are stored in the shared Google Drive and are visible to signed-in JDOK users.</p>
           </section>
         </div>
       )}
@@ -986,32 +1310,78 @@ function App() {
             <div className="dialog-icon"><UsersRound size={19} /></div>
             <span className="eyebrow">{isGroupChat ? 'GROUP DETAILS' : 'CONVERSATION DETAILS'}</span>
             <h2 id="chat-details-title">{activeChat.title}</h2>
-            {isGroupChat && activeChat.createdBy === user.uid && (
+            {isGroupChat && (
+              <>
+                <input ref={groupPhotoInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={handleGroupPhotoSelected} />
+                <div className="group-photo-editor">
+                  <RemoteAvatar
+                    kind="group"
+                    resourceId={activeChat.id}
+                    photoFileId={activeChat.photoFileId}
+                    user={user}
+                    initial={initials(activeChat.title)}
+                    label={`${activeChat.title} group photo`}
+                    className="group-photo-preview"
+                  />
+                  {isGroupAdmin && (
+                    <div className="group-photo-actions">
+                      <button className="secondary-button" type="button" onClick={() => groupPhotoInputRef.current?.click()} disabled={savingGroup}>
+                        <Camera size={15} /> Change group photo
+                      </button>
+                      {activeChat.photoFileId && <button className="text-button" type="button" onClick={clearGroupPhoto} disabled={savingGroup}>Remove photo</button>}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+            {isGroupChat && isGroupAdmin && (
               <div className="group-edit-section">
                 <label className="dialog-form-label" htmlFor="group-name">Change group name</label>
                 <div className="group-edit-row">
                   <input id="group-name" value={groupNameDraft} onChange={(event) => setGroupNameDraft(event.target.value)} maxLength={70} />
-                  <button className="primary-button group-save-button" type="button" onClick={saveGroupName} disabled={savingGroup || !groupNameDraft.trim() || groupNameDraft.trim() === activeChat.title}>Save</button>
                 </div>
+                <label className="dialog-form-label group-description-label" htmlFor="group-description">Group details</label>
+                <textarea id="group-description" className="group-description-input" value={groupDescriptionDraft} onChange={(event) => setGroupDescriptionDraft(event.target.value)} maxLength={500} placeholder="What is this group about?" />
+                <button className="primary-button group-save-button" type="button" onClick={saveGroupDetails} disabled={savingGroup || !groupNameDraft.trim() || (groupNameDraft.trim() === activeChat.title && groupDescriptionDraft.trim() === (activeChat.description ?? ''))}>Save group details</button>
               </div>
             )}
-            <p className="dialog-description">{activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}{activeChat.createdBy === user.uid ? ' · You are the group creator' : ''}</p>
+            <p className="dialog-description">{activeChat.memberUids.length} member{activeChat.memberUids.length === 1 ? '' : 's'}{isGroupCreator ? ' · You are the group creator' : isGroupAdmin ? ' · You are an admin' : ''}</p>
+            {isGroupChat && activeChat.description && <p className="group-description-text">{activeChat.description}</p>}
             {chatError && <p className="form-error" role="alert">{chatError}</p>}
             <div className="group-member-list" aria-label="Conversation members">
               {loadingChatMembers ? <p className="directory-empty">Loading members…</p> : chatMembers.map((member) => (
                 <div className="group-member-row" key={member.uid}>
-                  <span className="user-option-avatar">{initials(member.displayName || member.email || 'M')}</span>
+                  <RemoteAvatar
+                    kind="profile"
+                    resourceId={member.uid}
+                    photoFileId={member.photoFileId}
+                    user={user}
+                    initial={initials(member.displayName || member.email || 'M')}
+                    label={`${member.displayName || 'Member'} profile photo`}
+                    className="user-option-avatar"
+                  />
                   <span className="user-option-copy">
-                    <strong>{member.displayName || 'JDOK member'}{member.uid === activeChat.createdBy ? ' · Creator' : ''}</strong>
+                    <strong>{member.displayName || 'JDOK member'}{member.uid === activeChat.createdBy ? ' · Creator' : groupAdminUids.includes(member.uid) ? ' · Admin' : ''}</strong>
                     <small>{member.email}</small>
+                    {member.about && <small>{member.about}</small>}
                   </span>
-                  {isGroupChat && activeChat.createdBy === user.uid && member.uid !== user.uid && (
+                  {isGroupChat && isGroupCreator && member.uid !== user.uid && (
+                    <div className="group-member-actions">
+                      <button className="icon-button member-role-button" type="button" onClick={() => changeMemberAdmin(member, !groupAdminUids.includes(member.uid))} disabled={savingGroup} aria-label={`${groupAdminUids.includes(member.uid) ? 'Remove admin role from' : 'Make'} ${member.displayName || member.email}`} title={groupAdminUids.includes(member.uid) ? 'Remove admin role' : 'Make admin'}>
+                        <ShieldCheck size={15} />
+                      </button>
+                      <button className="icon-button member-role-button creator-transfer-button" type="button" onClick={() => transferGroupOwnership(member)} disabled={savingGroup} aria-label={`Make ${member.displayName || member.email} the group creator`} title="Transfer group ownership">
+                        <Crown size={15} />
+                      </button>
+                    </div>
+                  )}
+                  {isGroupChat && isGroupAdmin && member.uid !== user.uid && member.uid !== activeChat.createdBy && (isGroupCreator || !groupAdminUids.includes(member.uid)) && (
                     <button className="icon-button member-remove-button" type="button" onClick={() => removeMemberFromGroup(member)} disabled={savingGroup} aria-label={`Remove ${member.displayName || member.email}`} title="Remove from group"><Trash2 size={15} /></button>
                   )}
                 </div>
               ))}
             </div>
-            {isGroupChat && activeChat.createdBy === user.uid && (
+            {isGroupChat && isGroupAdmin && (
               <div className="group-edit-section">
                 <label className="dialog-form-label" htmlFor="group-member-search">Add people</label>
                 <input id="group-member-search" className="group-member-search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Search by name or email" />
@@ -1020,6 +1390,15 @@ function App() {
                     const selected = selectedAddMemberIds.includes(member.uid)
                     return (
                       <button className={`group-add-option ${selected ? 'group-add-option-selected' : ''}`} key={member.uid} type="button" onClick={() => toggleAddMember(member.uid)}>
+                        <RemoteAvatar
+                          kind="profile"
+                          resourceId={member.uid}
+                          photoFileId={member.photoFileId}
+                          user={user}
+                          initial={initials(member.displayName || member.email)}
+                          label={`${member.displayName || 'JDOK member'} profile photo`}
+                          className="user-option-avatar"
+                        />
                         <span className="user-option-copy"><strong>{member.displayName || 'JDOK member'}</strong><small>{member.email}</small></span>
                         <Check size={16} />
                       </button>
@@ -1038,7 +1417,7 @@ function App() {
               <button className="danger-outline-button" type="button" onClick={leaveConversation} disabled={savingGroup}>
                 {isGroupChat ? 'Leave group' : 'Delete conversation for me'}
               </button>
-              {isGroupChat && activeChat.createdBy === user.uid && (
+              {isGroupChat && isGroupCreator && (
                 <button className="danger-button" type="button" onClick={deleteGroupForEveryone} disabled={savingGroup}>
                   Delete group for everyone
                 </button>

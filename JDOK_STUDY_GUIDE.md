@@ -190,23 +190,42 @@ The request paths currently handled are:
 
 | HTTP request | Purpose |
 |---|---|
+| `PATCH /profile` | Update the signed-in user's display name and About details. |
+| `POST /profile/photo` | Replace the signed-in user's profile photo in the shared Drive. |
+| `GET /profile/photo?uid=...&photoFileId=...` | Authenticated download of a JDOK profile photo. |
+| `DELETE /profile/photo` | Remove the signed-in user's profile photo. |
 | `POST /chats` | Look up invitees and create a conversation. |
-| `PATCH /chats/{chatId}` | Let the group creator change the group name. |
-| `POST /chats/{chatId}/members` | Let the group creator add existing JDOK accounts. |
-| `DELETE /chats/{chatId}/members/{uid}` | Let the creator remove a member, or let a member leave. |
+| `PATCH /chats/{chatId}` | Let a group creator/admin update the name and details. |
+| `POST /chats/{chatId}/photo` | Let a group creator/admin replace the group photo. |
+| `GET /chats/{chatId}/photo?photoFileId=...` | Authenticated download of the group's photo. |
+| `DELETE /chats/{chatId}/photo` | Let a group creator/admin remove the group photo. |
+| `POST /chats/{chatId}/members` | Let a group creator/admin add existing JDOK accounts. |
+| `PATCH /chats/{chatId}/members/{uid}` | Let the creator promote or demote an admin. |
+| `DELETE /chats/{chatId}/members/{uid}` | Let an admin remove a regular member, or any member leave. |
+| `POST /chats/{chatId}/creator` | Let the current creator transfer group ownership. |
 | `DELETE /chats/{chatId}` | Let the group creator close the group for everyone. |
 | `POST /media/upload?chatId=...` | Check access and upload a file to Drive, then save its metadata. |
 | `GET /media/download?chatId=...&fileId=...` | Check access and stream a file back from Drive. |
 | `DELETE /media/delete?chatId=...&fileId=...` | Check access and remove a file and its metadata. |
 | `OPTIONS` | Answer the browser's CORS preflight check. |
 
-Group creator checks happen in the Worker, not only in the user interface.
-Members can view the member list, leave a conversation, and delete their own
-messages and edit their own text messages. The creator can rename a group,
-add/remove people, or delete access to the group for everyone. Group deletion
-hides the chat from all members but does not purge existing Drive files.
-`@mentions` are stored as member IDs and shown in the chat; they do not send
-push notifications when a person is offline.
+Group role checks happen in the Worker, not only in the user interface. The
+creator can transfer ownership and manage admins. Admins can update the group
+name/details/photo and add or remove regular members; only the creator can
+remove admins or delete the group for everyone. When ownership is transferred,
+the previous creator becomes an admin. If the creator leaves, an existing admin
+becomes creator when possible. All members can view details, leave, and delete
+their own messages or edit their own text messages. Group deletion hides the
+chat from all members but does not purge messages or existing Drive attachments.
+`@mentions` are stored as member IDs and shown in the chat; they do not send push
+notifications when a person is offline.
+
+Users can edit their display name, About text, and profile photo from the
+account card. Group admins can edit the group name, details, and group photo
+from the group details panel. Photos are limited to JPEG, PNG, or WebP up to
+3 MB and are stored in the central Drive folder. The Worker checks permissions
+and streams them only to signed-in users; image IDs alone do not make a Drive
+file public.
 
 Important Worker helpers include:
 
