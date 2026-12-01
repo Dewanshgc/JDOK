@@ -1,6 +1,6 @@
 # JDOK
 
-JDOK is a chat-only web app/PWA built with React, TypeScript, Vite, Firebase, and a Cloudflare Worker. Firebase Spark provides account auth, chat data, and static hosting. The Worker securely connects chat members to one central Google Drive account for shared file storage.
+JDOK is a chat-only web app/PWA built with React, TypeScript, Vite, Firebase, and a Cloudflare Worker. Firebase Spark provides account auth and chat data. The frontend can be hosted on Firebase Hosting or GitHub Pages; the Worker securely connects chat members to one central Google Drive account for shared file storage.
 
 ## What this version does and does not do
 
@@ -26,14 +26,14 @@ The Worker uses a Google Cloud service account to access Firestore through its R
 
 - **Frontend/PWA:** React, TypeScript, Vite.
 - **Accounts and live chat data:** Firebase Authentication and Cloud Firestore.
-- **Static hosting:** Firebase Hosting.
+- **Static hosting:** Firebase Hosting or GitHub Pages.
 - **Private API and central Drive access:** Cloudflare Worker, Google Identity Toolkit, Firestore REST API, and Google Drive API.
 
 ## Set up Firebase Spark
 
 1. Create a Firebase project and Web App. Keep the project on **Spark**.
 2. In Firebase Console, enable **Authentication → Email/Password** and create a **Cloud Firestore** database.
-3. Add your local and deployed web domains to **Authentication → Settings → Authorized domains**.
+3. Add your local and deployed web domains to **Authentication → Settings → Authorized domains**, including `dewanshgc.github.io` if using GitHub Pages.
 4. Copy `.env.example` to `.env.local`, then fill in the Web App values from Firebase Project settings. Set `VITE_API_BASE_URL` to your Worker URL after deploying the Worker.
 5. Copy `.firebaserc.example` to `.firebaserc` and replace the example project ID.
 6. Deploy the Firestore rules and indexes with the Firebase CLI (commands below).
@@ -53,21 +53,17 @@ Firebase Spark includes no-cost quotas for Auth and Firestore, subject to curren
 2. Copy `worker/.dev.vars.example` to `worker/.dev.vars` for local use. Fill the Firebase project ID/API key, central Drive folder ID, and allowed website origins. Never commit `.dev.vars`.
 3. Create a Google Cloud service account in the Firebase project and grant it the minimum Firestore access required (the Firestore/Datastore user role). Create a key for local and Cloudflare Worker use. Keep the JSON key private.
 4. Enable the Google Drive API. Create a server-side OAuth client and authorize the central Drive owner with the Drive scope needed to write to the existing folder (typically `https://www.googleapis.com/auth/drive`). This is a sensitive/restricted scope; check Google's verification and security-assessment requirements before public release. Create a private Drive folder and record its folder ID.
-5. Deploy the Worker once, then add its runtime configuration and credentials using Wrangler. Commands prompt for values; use the local one-line JSON service-account key for `FIREBASE_SERVICE_ACCOUNT_JSON`:
+5. The Worker configuration in `worker/wrangler.jsonc` contains the nonsecret variables `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `DRIVE_FOLDER_ID`, and `ALLOWED_ORIGINS`. Update their values there for deployment, and in `worker/.dev.vars` for local use. The allowed origins must include both the Firebase Hosting and GitHub Pages origins. Deploy the Worker, then add its private credentials using Wrangler. Use the local one-line JSON service-account key for `FIREBASE_SERVICE_ACCOUNT_JSON`:
 
    ```sh
    npx wrangler deploy
-   npx wrangler secret put FIREBASE_PROJECT_ID
-   npx wrangler secret put FIREBASE_API_KEY
    npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
-   npx wrangler secret put DRIVE_FOLDER_ID
    npx wrangler secret put DRIVE_OAUTH_CLIENT_ID
    npx wrangler secret put DRIVE_OAUTH_CLIENT_SECRET
    npx wrangler secret put DRIVE_OAUTH_REFRESH_TOKEN
-   npx wrangler secret put ALLOWED_ORIGINS
    ```
 
-   For `ALLOWED_ORIGINS`, enter comma-separated browser origins such as `https://YOUR_PROJECT_ID.web.app`. The Worker is not ready to serve requests until these variables/secrets are configured. Never paste the service-account JSON, OAuth client secret, or refresh token into chat, GitHub, or tracked files.
+   The Worker is not ready to serve requests until these variables and secrets are configured. Never paste the service-account JSON, OAuth client secret, or refresh token into chat, GitHub, or tracked files.
 
 6. Copy the resulting Worker URL (for example `https://jdok-api.YOUR_SUBDOMAIN.workers.dev`) into `VITE_API_BASE_URL` in `.env.local`.
 
@@ -118,12 +114,13 @@ npx wrangler deploy
 
 ### GitHub Actions and public access
 
-GitHub is the source repository and automation runner; **Firebase Hosting** serves the website and the **Cloudflare Worker** serves its API. GitHub Pages alone cannot run JDOK's Worker or provide its Firebase/Drive backend.
+GitHub is the source repository and automation runner; Firebase Hosting or GitHub Pages serves the frontend, and the Cloudflare Worker serves its API. GitHub Pages does not run the Worker or provide Firebase/Drive backend services.
 
 - **CI:** `.github/workflows/ci.yml` runs linting, frontend and Worker builds, and a production-output smoke check on pull requests and pushes to `master`.
 - **Deploy:** `.github/workflows/deploy.yml` deploys Firebase Hosting, Firestore rules/indexes, and the Worker automatically on pushes to `master`. It can also be started manually from the GitHub Actions tab.
+- **GitHub Pages:** `.github/workflows/pages.yml` builds the frontend with the correct `/JDOK/` asset base and deploys it to GitHub Pages on pushes to `master`.
 
-Before enabling automatic deployment, open the repository's **Settings → Secrets and variables → Actions** and add these repository variables:
+To use GitHub Pages, open repository **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. Add the repository variables below under **Settings → Secrets and variables → Actions**. These variables are used by both the Firebase and GitHub Pages builds.
 
 - `VITE_FIREBASE_API_KEY`
 - `VITE_FIREBASE_AUTH_DOMAIN`
@@ -138,7 +135,7 @@ Add these repository secrets:
 - `CLOUDFLARE_API_TOKEN`: a token scoped to the JDOK account with permission to deploy Workers.
 - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID used by Wrangler.
 
-The application build variables are embedded in public browser code; they identify the Firebase web app and are not private credentials. Never put a private key, OAuth client secret, or refresh token in a `VITE_` variable. Configure the Worker runtime secrets (Firebase server credential and Drive OAuth secrets) in Cloudflare separately; the GitHub workflow does not transfer or print them. Avoid committing `.env.local`, `worker/.dev.vars`, service-account JSON, or OAuth credentials.
+The application build variables are embedded in public browser code; they identify the Firebase web app and are not private credentials. Never put a private key, OAuth client secret, or refresh token in a `VITE_` variable. Add `dewanshgc.github.io` to Firebase Authentication's **Authorized domains** and to the Worker `ALLOWED_ORIGINS` if it is not already present. Configure the Worker runtime secrets (Firebase server credential and Drive OAuth secrets) in Cloudflare separately; the GitHub workflow does not transfer or print them. Avoid committing `.env.local`, `worker/.dev.vars`, service-account JSON, or OAuth credentials.
 
 The Firebase Hosting URL is already publicly reachable. To let others use it, keep Email/Password sign-in enabled and share the Hosting URL. Users must create JDOK accounts before they can be invited. The user picker intentionally shows signed-in users the basic profile name and email directory. JDOK is still a beta: it is not end-to-end encrypted and does not provide audio/video calls. Review the “Before inviting real users” checklist before sharing sensitive data or inviting a broad audience.
 

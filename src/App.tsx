@@ -183,7 +183,7 @@ function AuthScreen({ theme, onThemeChange }: { theme: ThemeName; onThemeChange:
     <main className="auth-page">
       <section className="auth-brand-side">
         <div className="auth-brand-row">
-          <a className="brand auth-brand" href="/" aria-label="JDOK home">
+          <a className="brand auth-brand" href={import.meta.env.BASE_URL} aria-label="JDOK home">
             <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
             <span>jdok<span className="brand-period">.</span></span>
           </a>
@@ -540,7 +540,7 @@ function App() {
     <main className="app-shell">
       <aside className={`sidebar ${mobileChatOpen ? 'sidebar-hidden-mobile' : ''}`}>
         <div className="sidebar-top">
-          <a className="brand" href="/" aria-label="JDOK home">
+          <a className="brand" href={import.meta.env.BASE_URL} aria-label="JDOK home">
             <span className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></span>
             <span>jdok<span className="brand-period">.</span></span>
           </a>
