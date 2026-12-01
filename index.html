@@ -11,5 +11,17 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      const viteSourceEntry = document.querySelector(
+        'script[type="module"][src="/src/main.tsx"]',
+      )
+      if (
+        location.hostname === 'dewanshgc.github.io' &&
+        (location.pathname === '/JDOK/' || location.pathname === '/JDOK') &&
+        viteSourceEntry
+      ) {
+        location.replace('https://jdok-007-1354-143-0007.web.app/')
+      }
+    </script>
   </body>
 </html>
