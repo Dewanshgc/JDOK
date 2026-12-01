@@ -70,10 +70,15 @@ export interface UserProfile {
 }
 
 function chatsFromSnapshot(snapshot: QuerySnapshot<DocumentData>): Chat[] {
-  return snapshot.docs.map((chatDoc) => ({
-    id: chatDoc.id,
-    ...chatDoc.data(),
-  })) as Chat[]
+  return snapshot.docs.map((chatDoc) => {
+    const data = chatDoc.data()
+    return {
+      id: chatDoc.id,
+      ...data,
+      photoFileId: typeof data.groupPhotoFileId === 'string' ? data.groupPhotoFileId : '',
+      photoMimeType: typeof data.groupPhotoMimeType === 'string' ? data.groupPhotoMimeType : '',
+    }
+  }) as Chat[]
 }
 
 function messagesFromSnapshot(snapshot: QuerySnapshot<DocumentData>): ChatMessage[] {

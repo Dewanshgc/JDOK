@@ -1050,6 +1050,7 @@
   font-size: 11px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .message-time {
@@ -1129,6 +1130,7 @@
 }
 
 .composer {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
@@ -1271,21 +1273,88 @@
   font-size: 9px;
 }
 
-.message-entry > input {
+.message-entry > textarea {
   min-width: 0;
+  min-height: 36px;
+  max-height: 120px;
   flex: 1;
-  height: 36px;
-  padding: 0 10px;
+  padding: 9px 10px;
+  overflow-y: auto;
   border: 0;
   border-radius: 10px;
   outline: 0;
   color: #41473d;
   background: #f8f9f6;
+  font: inherit;
   font-size: 11px;
+  line-height: 1.45;
+  resize: none;
 }
 
-.message-entry > input::placeholder {
+.message-entry > textarea::placeholder {
   color: #b1b5ad;
+}
+
+.composer-insert-button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--theme-border, #e8ebe4);
+  border-radius: 9px;
+  color: #718363;
+  background: #f7f8f5;
+  cursor: pointer;
+}
+
+.composer-insert-button:hover,
+.composer-insert-button-active {
+  color: #365736;
+  background: #edf3e6;
+}
+
+.composer-insert-button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+.mobile-newline-button {
+  display: none;
+}
+
+.emoji-picker {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 8px);
+  left: 10px;
+  display: grid;
+  width: min(264px, calc(100vw - 40px));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #e8ebe4;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgb(39 52 34 / 14%);
+}
+
+.emoji-picker button {
+  display: grid;
+  min-width: 0;
+  aspect-ratio: 1;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 20px;
+}
+
+.emoji-picker button:hover {
+  background: #f0f3eb;
 }
 
 .composer-encryption {
@@ -2004,9 +2073,13 @@
     gap: 5px;
   }
 
-  .message-entry > input {
-    height: 34px;
-    padding: 0 8px;
+  .message-entry > textarea {
+    min-height: 34px;
+    padding: 8px;
+  }
+
+  .mobile-newline-button {
+    display: grid;
   }
 
   .composer-encryption {

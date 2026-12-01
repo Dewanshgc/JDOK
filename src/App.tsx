@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import {
   ArrowUpRight,
   CheckCheck,
   Check,
   Camera,
+  CornerDownLeft,
   Crown,
   Download,
   FileText,
@@ -18,6 +19,7 @@ import {
   Plus,
   Search,
   Send,
+  Smile,
   ShieldCheck,
   ShieldAlert,
   Trash2,
@@ -89,6 +91,32 @@ type ThemeName = typeof THEME_OPTIONS[number]['value']
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const MAX_AVATAR_BYTES = 3 * 1024 * 1024
+const MESSAGE_EMOJIS = [
+  { emoji: '😀', label: 'grinning face' },
+  { emoji: '😂', label: 'face with tears of joy' },
+  { emoji: '🥹', label: 'holding back tears' },
+  { emoji: '😍', label: 'heart eyes' },
+  { emoji: '😊', label: 'smiling face' },
+  { emoji: '😎', label: 'cool face' },
+  { emoji: '🤔', label: 'thinking face' },
+  { emoji: '🙌', label: 'raised hands' },
+  { emoji: '👏', label: 'clapping hands' },
+  { emoji: '👍', label: 'thumbs up' },
+  { emoji: '👎', label: 'thumbs down' },
+  { emoji: '🙏', label: 'folded hands' },
+  { emoji: '❤️', label: 'red heart' },
+  { emoji: '💛', label: 'yellow heart' },
+  { emoji: '🔥', label: 'fire' },
+  { emoji: '✨', label: 'sparkles' },
+  { emoji: '🎉', label: 'party popper' },
+  { emoji: '💯', label: 'hundred points' },
+  { emoji: '👀', label: 'eyes' },
+  { emoji: '🤝', label: 'handshake' },
+  { emoji: '✅', label: 'check mark' },
+  { emoji: '❌', label: 'cross mark' },
+  { emoji: '☕', label: 'hot beverage' },
+  { emoji: '🌈', label: 'rainbow' },
+] as const
 const ALLOWED_AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const ALLOWED_FILE_TYPES = new Set([
   'image/jpeg',
@@ -395,6 +423,7 @@ function App() {
   const [showProfileSettings, setShowProfileSettings] = useState(false)
   const [showChatDetails, setShowChatDetails] = useState(false)
   const [showMentionPicker, setShowMentionPicker] = useState(false)
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [featureNotice, setFeatureNotice] = useState('')
   const [pendingChat, setPendingChat] = useState<Chat | null>(null)
   const [busy, setBusy] = useState(false)
@@ -406,6 +435,7 @@ function App() {
   const activeChatIdRef = useRef('')
   const pendingChatIdRef = useRef('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const draftInputRef = useRef<HTMLTextAreaElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const documentInputRef = useRef<HTMLInputElement>(null)
@@ -418,6 +448,7 @@ function App() {
       setEditingMessageId('')
       setMentionedUids([])
       setShowMentionPicker(false)
+      setShowEmojiPicker(false)
     }
     activeChatIdRef.current = chatId
     setActiveChatId(chatId)
@@ -494,6 +525,13 @@ function App() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages.length])
+
+  useEffect(() => {
+    const input = draftInputRef.current
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = `${Math.min(input.scrollHeight, 120)}px`
+  }, [draft])
 
   const activeChat = chats.find((chat) => chat.id === activeChatId)
     ?? (pendingChat?.id === activeChatId ? pendingChat : null)
@@ -627,6 +665,12 @@ function App() {
     setChatError('')
     try {
       const result = await uploadGroupPhoto(activeChat.id, file, user)
+      setChats((current) => current.map((chat) => chat.id === activeChat.id
+        ? { ...chat, photoFileId: result.photoFileId, photoMimeType: file.type }
+        : chat))
+      setPendingChat((current) => current?.id === activeChat.id
+        ? { ...current, photoFileId: result.photoFileId, photoMimeType: file.type }
+        : current)
       if (result.cleanupWarning) setChatError(result.cleanupWarning)
     } catch (error) {
       setChatError(errorText(error))
@@ -641,6 +685,12 @@ function App() {
     setChatError('')
     try {
       const result = await removeGroupPhoto(activeChat.id, user)
+      setChats((current) => current.map((chat) => chat.id === activeChat.id
+        ? { ...chat, photoFileId: '', photoMimeType: '' }
+        : chat))
+      setPendingChat((current) => current?.id === activeChat.id
+        ? { ...current, photoFileId: '', photoMimeType: '' }
+        : current)
       if (result.cleanupWarning) setChatError(result.cleanupWarning)
     } catch (error) {
       setChatError(errorText(error))
@@ -906,11 +956,31 @@ function App() {
       }
       setDraft('')
       setMentionedUids([])
+      setShowEmojiPicker(false)
     } catch (error) {
       setChatError(errorText(error))
     } finally {
       setBusy(false)
     }
+  }
+
+  function insertDraftText(text: string) {
+    const input = draftInputRef.current
+    const start = input?.selectionStart ?? draft.length
+    const end = input?.selectionEnd ?? draft.length
+    const nextDraft = `${draft.slice(0, start)}${text}${draft.slice(end)}`
+    setDraft(nextDraft)
+    window.requestAnimationFrame(() => {
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(start + text.length, start + text.length)
+    })
+  }
+
+  function handleDraftKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    event.currentTarget.form?.requestSubmit()
   }
 
   function startMessageEdit(message: ChatMessage) {
@@ -1144,9 +1214,53 @@ function App() {
                   onClick={toggleMentionPicker}
                   disabled={chatMembers.length <= 1}
                 >@</button>}
-                <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={editingMessageId ? 'Edit your message…' : uploading ? 'Uploading file…' : 'Write a message…'} aria-label={editingMessageId ? 'Edit your message' : 'Write a message'} maxLength={4000} disabled={uploading} />
+                <button
+                  className={`composer-insert-button ${showEmojiPicker ? 'composer-insert-button-active' : ''}`}
+                  type="button"
+                  aria-label="Choose an emoji"
+                  aria-expanded={showEmojiPicker}
+                  aria-controls="message-emoji-picker"
+                  title="Choose an emoji"
+                  onClick={() => setShowEmojiPicker((current) => !current)}
+                  disabled={uploading}
+                ><Smile size={17} /></button>
+                <textarea
+                  ref={draftInputRef}
+                  rows={1}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={handleDraftKeyDown}
+                  placeholder={editingMessageId ? 'Edit your message…' : uploading ? 'Uploading file…' : 'Write a message…'}
+                  aria-label={editingMessageId ? 'Edit your message' : 'Write a message'}
+                  maxLength={4000}
+                  disabled={uploading}
+                />
+                <button
+                  className="composer-insert-button mobile-newline-button"
+                  type="button"
+                  aria-label="Insert a new line"
+                  title="Insert a new line"
+                  onClick={() => insertDraftText('\n')}
+                  disabled={uploading}
+                ><CornerDownLeft size={17} /></button>
                 <button className="send-button" type="submit" disabled={!draft.trim() || busy || uploading} aria-label={editingMessageId ? 'Save edited message' : 'Send message'} title={editingMessageId ? 'Save edit' : 'Send message'}>{editingMessageId ? <Check size={17} /> : <Send size={17} />}</button>
               </div>
+              {showEmojiPicker && (
+                <div className="emoji-picker" id="message-emoji-picker" role="group" aria-label="Choose an emoji">
+                  {MESSAGE_EMOJIS.map(({ emoji, label }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-label={`Insert ${label}`}
+                      title={label}
+                      onClick={() => {
+                        insertDraftText(emoji)
+                        setShowEmojiPicker(false)
+                      }}
+                    >{emoji}</button>
+                  ))}
+                </div>
+              )}
               {showMentionPicker && isGroupChat && !editingMessageId && (
                 <div className="mention-picker" role="group" aria-label="Choose a member to ping">
                   <span>Ping a member</span>
